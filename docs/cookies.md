@@ -11,8 +11,8 @@ GitHub issue.
    open-source one that works locally, such as
    [Get cookies.txt LOCALLY](https://github.com/kairi003/Get-cookies.txt-LOCALLY).
    Export only the site you need, not all sites.
-3. Save the file as `cookies.txt` next to `app.py`. BulkMedia finds it on start. The
-   repository's `.gitignore` keeps it out of git.
+3. Save the file as `cookies.txt` next to `BulkMedia.exe` (or `app.py`). BulkMedia
+   finds it on start. The repository's `.gitignore` keeps it out of git.
 4. In **Settings → Login**, leave the mode on *When needed*.
 
 BulkMedia reads a copy and never changes your file. At most 50 Instagram posts a day are

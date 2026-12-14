@@ -8,4 +8,4 @@ curl_cffi
 # Instagram image posts.
 instaloader
 # The desktop window. Not needed for the command line.
-pywebview
+pywebview>=6

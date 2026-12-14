@@ -19,8 +19,9 @@
 
 # Downloaded tools
 /ffmpeg*
-!/ffmpeg_setup.py
 /ffprobe*
+/deno*
+/app-data/
 
 # Python and builds
 __pycache__/

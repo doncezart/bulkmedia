@@ -7,12 +7,12 @@ body:
       value: |
         **Never attach a `cookies.txt`.** It is your login. Please also remove account names and private links.
 
-        If many downloads fail, first run `pip install -U -r requirements.txt` and try again.
+        If many downloads fail, first update yt-dlp and try again: **Settings → Engine → Update yt-dlp** in the Windows app, `pip install -U -r requirements.txt` with Python.
   - type: dropdown
     id: part
     attributes:
       label: Which part?
-      options: [App, Command line, Userscript]
+      options: [Windows app, App with Python, Command line, Userscript]
     validations:
       required: true
   - type: textarea

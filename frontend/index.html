@@ -6,8 +6,8 @@
 <meta name="color-scheme" content="dark">
 <title>BulkMedia</title>
 <link rel="icon" type="image/svg+xml" href="icon.svg">
-<link rel="stylesheet" href="tokens.css?v=4">
-<link rel="stylesheet" href="app.css?v=4">
+<link rel="stylesheet" href="tokens.css?v=5">
+<link rel="stylesheet" href="app.css?v=5">
 <!-- Bump ?v= on these assets after edits: WebView2 caches aggressively. -->
 </head>
 <body>
@@ -370,9 +370,13 @@
         <div class="eng" id="st-instaloader"><i></i><b>instaloader</b><span>checking…</span></div>
         <div class="eng" id="st-impersonate"><i></i><b>Browser fingerprint</b><span>checking…</span></div>
       </div>
-      <button class="btn btn-ghost btn-block hidden" id="btn-ffmpeg">Download ffmpeg</button>
-      <div class="hint mono" id="ffmpeg-pct"></div>
+      <button class="btn btn-ghost btn-block hidden" data-tool="ffmpeg">Download ffmpeg</button>
+      <button class="btn btn-ghost btn-block hidden" data-tool="deno">Download Deno (for YouTube)</button>
+      <button class="btn btn-ghost btn-block hidden" data-tool="ytdlp">Update yt-dlp</button>
+      <button class="btn btn-primary btn-block hidden" id="btn-restart">Restart to use the new yt-dlp</button>
+      <div class="hint" id="tool-note"></div>
       <div class="hint" id="bridge-note"></div>
+      <div class="hint" id="app-version"></div>
     </section>
   </div>
 </aside>
@@ -401,6 +405,6 @@
 </aside>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

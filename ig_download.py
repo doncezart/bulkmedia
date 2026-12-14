@@ -43,6 +43,8 @@ import time
 import urllib.parse
 from datetime import datetime, timezone
 
+from engine_setup import data_dir
+
 try:
     import yt_dlp
 except ImportError:
@@ -856,20 +858,13 @@ def resolve_output_dir(output_base, collection):
     return output_dir
 
 
-def _data_dir_local():
-    """Writable dir: exe folder when frozen, repo root otherwise."""
-    if getattr(sys, "frozen", False):
-        return os.path.dirname(os.path.abspath(sys.executable))
-    return os.path.dirname(os.path.abspath(__file__))
-
-
 def ffmpeg_exe():
     """Best ffmpeg binary: sidecar next to exe/repo, then PATH, then imageio-ffmpeg.
 
     Returns an absolute path string or None. No downloads here — see
-    ffmpeg_setup.py for the on-demand fetch.
+    engine_setup.py for the on-demand fetch.
     """
-    sidecar = os.path.join(_data_dir_local(), "ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+    sidecar = os.path.join(data_dir(), "ffmpeg.exe" if os.name == "nt" else "ffmpeg")
     if os.path.isfile(sidecar):
         return sidecar
     found = shutil.which("ffmpeg")
@@ -1541,8 +1536,15 @@ def _cookie_stream(cookies_file):
 
 
 def js_runtime():
-    """JavaScript runtime yt-dlp can use for YouTube: "deno", "node" or None."""
-    return next((name for name in ("deno", "node") if shutil.which(name)), None)
+    """JavaScript runtime for YouTube as (name, path), or None."""
+    local = os.path.join(data_dir(), "deno.exe" if os.name == "nt" else "deno")
+    if os.path.isfile(local):
+        return "deno", local
+    for name in ("deno", "node"):
+        found = shutil.which(name)
+        if found:
+            return name, found
+    return None
 
 
 def _embed_postprocessors(opts, adv):
@@ -1598,8 +1600,9 @@ def _ydl_opts(outtmpl=None, cookies_file=None, skip_download=False, noplaylist=T
         opts["cookiefile"] = _cookie_stream(cookies_file)
     elif _PROXY:
         opts["proxy"] = _PROXY
-    if js_runtime() == "node":  # yt-dlp only looks for deno by default
-        opts["js_runtimes"] = {"deno": {}, "node": {}}
+    runtime = js_runtime()
+    if runtime:  # by itself yt-dlp only looks for deno, and only on PATH
+        opts["js_runtimes"] = {runtime[0]: {"path": runtime[1]}}
     return _apply_ffmpeg(opts)
 
 

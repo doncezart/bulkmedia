@@ -1,0 +1,67 @@
+name: Windows app
+
+# A version tag (v1.0.0) builds the app and prepares a draft release. Nothing is
+# public until someone checks the draft and presses Publish.
+# "Run workflow" on the Actions page builds it without a release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: pip install -r requirements.txt -r requirements-dev.txt -r packaging/requirements.txt
+      - name: The tag must match the version in app.py
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: grep -qx "VERSION = \"${GITHUB_REF_NAME#v}\"" <(tr -d '\r' < app.py)
+      - run: python -m pytest tests -q
+      - run: pyinstaller packaging/BulkMedia.spec --noconfirm
+      - name: Self-test of the finished app
+        shell: pwsh
+        run: |
+          # Windows marks files from a downloaded zip like this, and .NET is picky about it
+          Get-ChildItem dist/BulkMedia -Recurse -File | ForEach-Object {
+            Set-Content -LiteralPath $_.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
+          }
+          $p = Start-Process dist/BulkMedia/BulkMedia.exe "--self-test","$pwd/self-test.json" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the app did not finish" }
+          Get-Content self-test.json
+          if ($p.ExitCode -ne 0) { throw "self-test failed" }
+      - name: Zip
+        shell: pwsh
+        run: |
+          Get-ChildItem dist/BulkMedia -Recurse -File | Unblock-File
+          Compress-Archive dist/BulkMedia BulkMedia-windows.zip
+          $hash = (Get-FileHash BulkMedia-windows.zip).Hash.ToLower()
+          "$hash  BulkMedia-windows.zip" | Out-File BulkMedia-windows.zip.sha256 -Encoding ascii
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BulkMedia-windows
+          path: BulkMedia-windows.zip*
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: BulkMedia-windows
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" BulkMedia-windows.zip BulkMedia-windows.zip.sha256
+          --repo "$GITHUB_REPOSITORY" --draft --generate-notes --title "BulkMedia ${GITHUB_REF_NAME#v}"

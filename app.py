@@ -13,30 +13,44 @@ import os
 import sys
 import threading
 import time
+from datetime import date
 from pathlib import Path
+
+import engine_setup
+
+VERSION = "1.0.0"
+FROZEN = bool(getattr(sys, "frozen", False))
+
+if FROZEN:
+    # A windowed exe has no console, so there is nowhere to print to.
+    for _name in ("stdout", "stderr"):
+        if getattr(sys, _name) is None:
+            setattr(sys, _name, open(os.devnull, "w", encoding="utf-8"))
 
 try:
     import webview
 except ImportError:
     raise SystemExit("pywebview is not installed.\nRun: pip install pywebview")
 
-import ig_download
+if FROZEN:
+    # Must come before the next import, which loads yt-dlp.
+    engine_setup.activate_ytdlp(engine_setup.data_dir())
+
+import ig_download  # noqa: E402
 
 ROOT = Path(__file__).parent.resolve()
 
 
 def _resource(*parts):
     """Bundled read-only files (frontend). Works source + PyInstaller."""
-    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+    if FROZEN:
         return Path(sys._MEIPASS, *parts)
     return ROOT.joinpath(*parts)
 
 
 def _data_dir():
-    """Writable dir for logs/downloads. Exe folder when frozen, repo when source."""
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent.resolve()
-    return ROOT
+    """Writable folder for logs and downloads (see engine_setup.data_dir)."""
+    return Path(engine_setup.data_dir())
 
 
 FRONTEND = _resource("frontend", "index.html")
@@ -253,9 +267,13 @@ class Api:
         ff = self.ffmpeg_status()
         try:
             import yt_dlp
-            ytdlp = {"ok": True,
-                     "version": getattr(getattr(yt_dlp, "version", None),
-                                        "__version__", "bundled")}
+            version = yt_dlp.version.__version__
+            ytdlp = {"ok": True, "version": version, "can_update": FROZEN}
+            try:  # yt-dlp versions are dates
+                released = date(*(int(n) for n in version.split(".")[:3]))
+                ytdlp["age_days"] = max(0, (date.today() - released).days)
+            except (TypeError, ValueError):
+                pass
         except Exception as exc:
             ytdlp = {"ok": False, "error": str(exc)}
         try:
@@ -271,12 +289,13 @@ class Api:
         except ImportError:
             ejs = False
         if runtime and ejs:
-            js = {"ok": True, "name": runtime}
+            js = {"ok": True, "name": runtime[0]}
         elif runtime:
             js = {"ok": False, "error": 'run: pip install -U "yt-dlp[default]"'}
         else:
-            js = {"ok": False, "error": "install Deno (deno.com)"}
-        return {"ffmpeg": ff, "ytdlp": ytdlp, "jsruntime": js,
+            js = {"ok": False, "error": "Deno is missing",
+                  "can_download": os.name == "nt"}
+        return {"version": VERSION, "ffmpeg": ff, "ytdlp": ytdlp, "jsruntime": js,
                 "instaloader": {"ok": ig_download._INSTALOADER_AVAILABLE},
                 "impersonate": impersonate}
 
@@ -433,26 +452,20 @@ class Api:
         return info
 
     def pick_path(self, kind: str):
-        from tkinter import filedialog, Tk
-        root = Tk()
-        root.withdraw()
-        base = str(_data_dir())
-        try:
-            if kind == "output":
-                return filedialog.askdirectory(initialdir=base, title="Select output folder") or None
-            if kind == "export":
-                return filedialog.askopenfilename(
-                    initialdir=base, title="Select collection export (.json)",
-                    filetypes=[("JSON exports", "*.json"), ("All files", "*.*")]) or None
-            title = ("Select media list (.txt or export .json)" if kind in ("urls", "newsrc")
-                      else "Select cookies file")
-            return filedialog.askopenfilename(
-                initialdir=base, title=title,
-                filetypes=[("URL lists & exports", "*.txt *.json"),
-                           ("Text files", "*.txt"), ("JSON files", "*.json"),
-                           ("All files", "*.*")]) or None
-        finally:
-            root.destroy()
+        window = _main_window()
+        if not window:
+            return None
+        if kind == "output":
+            found = window.create_file_dialog(webview.FileDialog.FOLDER,
+                                              directory=str(_data_dir()))
+        else:
+            types = {"export": ("JSON exports (*.json)",),
+                     "cookies": ("Text files (*.txt)",)}.get(
+                         kind, ("Link lists and exports (*.txt;*.json)",))
+            found = window.create_file_dialog(
+                webview.FileDialog.OPEN, directory=str(_data_dir()),
+                file_types=(*types, "All files (*.*)"))
+        return (found if isinstance(found, str) else found[0]) if found else None
 
     def list_logs(self):
         def is_log(path):
@@ -477,7 +490,7 @@ class Api:
         except Exception as exc:
             return {"items": [], "error": str(exc)}
 
-    # -- ffmpeg (lean exe + on-demand fetch) --------------------------------
+    # -- engine parts: ffmpeg, Deno, yt-dlp --------------------------------
     def ffmpeg_status(self):
         import ig_download
         exe = ig_download.ffmpeg_exe()
@@ -492,18 +505,45 @@ class Api:
             source = "path"
         return {"ok": True, "path": exe, "source": source}
 
-    def download_ffmpeg(self):
+    def install_tool(self, tool: str):
+        """Download ffmpeg or Deno, or update yt-dlp. Progress arrives as events."""
+        base = str(_data_dir())
+
         def _run():
             try:
-                import ffmpeg_setup
-                dest = ffmpeg_setup.download_ffmpeg(
-                    str(_data_dir()), progress_cb=_emit_threadsafe)
-                _emit_threadsafe({"type": "ffmpeg_done", "path": dest})
+                if tool == "ffmpeg":
+                    engine_setup.download_ffmpeg(base, _emit_threadsafe)
+                    done = {}
+                elif tool == "deno":
+                    engine_setup.download_deno(base, _emit_threadsafe)
+                    done = {}
+                elif tool == "ytdlp" and FROZEN:
+                    import yt_dlp
+                    done = {"version": engine_setup.update_ytdlp(
+                        base, yt_dlp.version.__version__, _emit_threadsafe)}
+                else:
+                    raise ValueError(f"cannot install {tool!r}")
+                _emit_threadsafe({"type": "tool_done", "tool": tool, **done})
             except Exception as exc:
-                _emit_threadsafe({"type": "ffmpeg_error",
+                _emit_threadsafe({"type": "tool_error", "tool": tool,
                                   "message": str(exc)})
         threading.Thread(target=_run, daemon=True).start()
         return {"started": True}
+
+    def restart(self):
+        """Start the packaged app again, to use a new yt-dlp."""
+        if not FROZEN:
+            return {"ok": False, "error": "only in the packaged app"}
+        if self.worker and self.worker.is_alive():
+            return {"ok": False, "error": "wait until the download is done"}
+        import subprocess
+        # Without this the new process would share this one's temporary state.
+        subprocess.Popen([sys.executable],
+                         env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
+        window = _main_window()
+        if window:
+            window.destroy()
+        return {"ok": True}
 
     # -- frameless window controls (custom titlebar) ----------------------
     def is_frameless(self):
@@ -578,10 +618,15 @@ def main():
             print(f"drop handler unavailable: {exc}", file=sys.stderr)
 
     window.events.loaded += _bind_drop
-    webview.start(debug=False)
+    # The default (private mode) forgets every setting when the window closes.
+    webview.start(debug=False, private_mode=False,
+                  storage_path=str(_data_dir() / "app-data" / "window"))
 
 
 if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        import self_test
+        sys.exit(self_test.main(sys.argv[-1], sys.modules[__name__]))
     if not FRONTEND.exists():
         raise SystemExit(f"frontend not found: {FRONTEND}")
     main()

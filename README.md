@@ -22,7 +22,28 @@ BulkMedia replaces [IGbulkDL](https://github.com/doncezart/IGbulkDL) and
 
 ## Install the app
 
-You need [Python 3.10 or newer](https://www.python.org/downloads/).
+### Windows
+
+1. Download **BulkMedia-windows.zip** from the
+   [latest release](https://github.com/doncezart/bulkmedia/releases/latest).
+2. Unpack it to a folder of your own, for example `Documents\BulkMedia`.
+3. Start **BulkMedia.exe**. You do not need Python.
+
+It needs Windows 10 or 11 with Microsoft's
+[WebView2](https://developer.microsoft.com/microsoft-edge/webview2/), which nearly every PC
+already has.
+
+The app is not signed, so Windows may say it comes from an unknown publisher. To start it
+anyway, press **More info**, then **Run anyway**. If you would rather not, use the Python
+version below: it is the same program.
+
+Logs, settings and downloads stay in that folder. To update BulkMedia, unpack the new
+version over the old one.
+
+### With Python
+
+For macOS, Linux, the command line, or if you prefer to run the source. You need
+[Python 3.10 or newer](https://www.python.org/downloads/).
 
 ```
 git clone https://github.com/doncezart/bulkmedia.git
@@ -31,12 +52,14 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Two more tools make a difference. **Settings → Engine** shows whether they are found.
+### Two optional tools
+
+**Settings → Engine** shows whether they are found, and installs them on Windows.
 
 | Tool | Why | Get it |
 |---|---|---|
-| ffmpeg | Best video quality, MP3, cover art | Windows: **Settings → Engine → Download ffmpeg**. Otherwise your package manager. |
-| Deno or Node 22+ | YouTube needs a JavaScript runtime | [deno.com](https://deno.com) |
+| ffmpeg | Best video quality, MP3, cover art | Windows: **Download ffmpeg**. Otherwise your package manager. |
+| Deno or Node 22+ | YouTube needs a JavaScript runtime | Windows: **Download Deno**. Otherwise [deno.com](https://deno.com). |
 
 BulkMedia is developed on Windows. The command line should also work on macOS and
 Linux; reports are welcome.
@@ -129,11 +152,11 @@ browser, so the proxy does not apply there.
 
 | You see | Do this |
 |---|---|
-| "Failed to parse JSON", or every post fails | `pip install -U -r requirements.txt`. Sites change often and yt-dlp follows. |
+| "Failed to parse JSON", or every post fails | **Settings → Engine → Update yt-dlp**, or with Python `pip install -U -r requirements.txt`. Sites change often and yt-dlp follows. |
 | "Login required" on every post | Add a `cookies.txt` |
 | "Throttled" | BulkMedia waits 30 s, 1, 2 and 5 minutes, then stops. Wait an hour, choose a gentler pace, start again. It continues where it stopped. |
 | "Login limit is used up" | Posts that need your login wait for another day. Start again tomorrow, or change the limit in **Settings → Login**. |
-| YouTube fails or has only low quality | Install Deno, then check **Settings → Engine** |
+| YouTube fails or has only low quality | Install Deno in **Settings → Engine** |
 
 ## Command line
 
@@ -160,4 +183,6 @@ Useful options: `--pace gentle`, `--named-folders`, `--retry-failed`, `--dry-run
 [yt-dlp](https://github.com/yt-dlp/yt-dlp),
 [instaloader](https://github.com/instaloader/instaloader),
 [curl_cffi](https://github.com/lexiforest/curl_cffi) and
-[pywebview](https://pywebview.flowrl.com/).
+[pywebview](https://pywebview.flowrl.com/). The Windows download also contains these and
+other packages under their own licences, some of them GPL. The texts are in
+`_internal\licenses`.

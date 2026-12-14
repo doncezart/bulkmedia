@@ -707,7 +707,7 @@ const collLabel = (id) => { const c = colls.find(x => x.id === id); return c ? d
 function onEvent(ev) {
   const t = ev.type;
   if (t === 'file_dropped') { if (!running) detectFile(ev.path); return; }
-  if (t && t.startsWith('ffmpeg')) return ffmpegEvent(ev);
+  if (t && t.startsWith('tool_')) return toolEvent(ev);
   if (!run) return;
   switch (t) {
     case 'multi_start':
@@ -973,32 +973,49 @@ async function checkStatus() {
     const st = await api().system_status();
     const ff = st.ffmpeg || {}, yd = st.ytdlp || {}, il = st.instaloader || {}, im = st.impersonate || {}, js = st.jsruntime || {};
     setEng('jsruntime', js.ok, js.ok ? `${js.name}, ready for YouTube` : `YouTube may fail: ${js.error || 'missing'}`);
-    setEng('ytdlp', yd.ok, yd.ok ? `version ${yd.version}` : (yd.error || 'missing'));
+    setEng('ytdlp', yd.ok, yd.ok ? `version ${yd.version}${yd.age_days > 45 ? `, ${yd.age_days} days old` : ''}` : (yd.error || 'missing'));
     setEng('ffmpeg', ff.ok, ff.ok ? (ff.source === 'sidecar' ? 'next to the app' : ff.path || 'on PATH') : 'missing: videos may have no sound');
     setEng('instaloader', il.ok, il.ok ? 'ready as a backup for photos' : 'missing: some photo posts may fail');
     setEng('impersonate', im.ok, im.ok ? 'Chrome (curl_cffi)' : (im.error || 'off'));
-    $('btn-ffmpeg').classList.toggle('hidden', !!ff.ok);
+    toolButton('ffmpeg').classList.toggle('hidden', !!ff.ok);
+    toolButton('deno').classList.toggle('hidden', !js.can_download);
+    toolButton('ytdlp').classList.toggle('hidden', !yd.can_update);
+    if (st.version) $('app-version').textContent = `BulkMedia ${st.version}`;
     const bad = !yd.ok, warn = !ff.ok || !il.ok || !im.ok || !js.ok;
     dot.className = 'health-dot ' + (bad ? 'bad' : warn ? 'warn' : 'ok');
     lbl.textContent = bad ? 'Broken' : warn ? 'Check' : 'Ready';
     $('rail-health').title = bad ? 'yt-dlp is missing' : warn ? 'Something optional is missing' : 'All engine parts ready';
   } catch (e) { /* keep "checking" */ }
 }
-$('btn-ffmpeg').addEventListener('click', async () => {
-  $('btn-ffmpeg').disabled = true; $('ffmpeg-pct').textContent = 'Starting…';
-  try { await api().download_ffmpeg(); startPolling(true); } catch (e) { $('btn-ffmpeg').disabled = false; toast(String(e), true); }
+const TOOLS = { ffmpeg: 'ffmpeg', deno: 'Deno', ytdlp: 'yt-dlp' };
+const toolButton = (tool) => document.querySelector(`[data-tool="${tool}"]`);
+$$('[data-tool]').forEach(b => b.addEventListener('click', async () => {
+  b.disabled = true; $('tool-note').classList.remove('bad'); $('tool-note').textContent = 'Starting…';
+  try { await api().install_tool(b.dataset.tool); startPolling(true); }
+  catch (e) { b.disabled = false; toast(String(e), true); }
+}));
+$('btn-restart').addEventListener('click', async () => {
+  const r = await api().restart();
+  if (r && !r.ok) toast(r.error, true);
 });
-function ffmpegEvent(ev) {
-  if (ev.type === 'ffmpeg_progress') {
-    $('ffmpeg-pct').textContent = ev.total ? `${(ev.done / 1048576).toFixed(1)} / ${(ev.total / 1048576).toFixed(0)} MB` : `${(ev.done / 1048576).toFixed(1)} MB`;
-  } else if (ev.type === 'ffmpeg_extract') {
-    $('ffmpeg-pct').textContent = 'Extracting…';
-  } else if (ev.type === 'ffmpeg_done') {
-    $('btn-ffmpeg').disabled = false; $('ffmpeg-pct').textContent = '';
-    toast('ffmpeg installed.'); checkStatus(); if (!running) startPolling(false);
-  } else if (ev.type === 'ffmpeg_error') {
-    $('btn-ffmpeg').disabled = false; $('ffmpeg-pct').textContent = 'Download failed. Retry, or install ffmpeg yourself.';
-    toast('ffmpeg download failed: ' + ev.message, true);
+function toolEvent(ev) {
+  const note = $('tool-note'), name = TOOLS[ev.tool], mb = (n) => (n / 1048576).toFixed(1);
+  if (ev.type === 'tool_progress') {
+    note.textContent = `Downloading ${name}: ${mb(ev.done)}${ev.total ? ` of ${mb(ev.total)}` : ''} MB`;
+    return;
+  }
+  if (ev.type === 'tool_extract') { note.textContent = `Unpacking ${name}…`; return; }
+  toolButton(ev.tool).disabled = false;
+  note.classList.toggle('bad', ev.type === 'tool_error');
+  if (!running) startPolling(false);
+  if (ev.type === 'tool_error') {
+    note.textContent = `${name}: ${ev.message}`;
+  } else if (ev.tool === 'ytdlp') {
+    note.textContent = ev.version ? `yt-dlp ${ev.version} is ready. It is used after a restart.` : 'yt-dlp is already up to date.';
+    if (ev.version) $('btn-restart').classList.remove('hidden');
+  } else {
+    note.textContent = `${name} is installed.`;
+    checkStatus();
   }
 }
 
