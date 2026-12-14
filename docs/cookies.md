@@ -13,9 +13,11 @@ GitHub issue.
    Export only the site you need, not all sites.
 3. Save the file as `cookies.txt` next to `app.py`. BulkMedia finds it on start. The
    repository's `.gitignore` keeps it out of git.
-4. In **Settings → Login**, leave the mode on *Fallback*.
+4. In **Settings → Login**, leave the mode on *When needed*.
 
-BulkMedia reads a copy and never changes your file.
+BulkMedia reads a copy and never changes your file. At most 50 Instagram posts a day are
+downloaded with it, unless you change the limit. See
+[Can this get my account banned?](../README.md#can-this-get-my-account-banned)
 
 If posts that worked before start to fail with "login required", the cookies have
 probably expired: export them again. If the file ever leaves your computer, log out of

@@ -78,4 +78,5 @@ controls the fallbacks and `--no-metadata` turns the lookup off.
 | `{like_count}`, `{comment_count}`, `{view_count}` | When the site shows them |
 
 Without an id tag, the id is added at the end so two posts never share a name.
-Instagram image posts are saved by instaloader, which always names them by shortcode.
+Posts with several slides get `_01`, `_02` and so on at the end. The few photo posts that
+only the backup downloader (instaloader) can read are always named by shortcode.

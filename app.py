@@ -127,6 +127,11 @@ class Api:
         except ValueError:
             pace = "off"
         folder_names = opts.get("folder_names") or None
+        try:
+            login_limit = max(0, int(opts.get("login_limit")))
+        except (TypeError, ValueError):
+            login_limit = ig_download.LOGIN_LIMIT_DEFAULT
+        proxy = (opts.get("proxy") or "").strip() or None
         # Engine-level strategy for Instagram co-author resolution. Set before
         # the worker starts so the whole run uses it (see COAUTHOR_SOURCES).
         ig_download.set_coauthor_source(opts.get("coauthor_source"))
@@ -155,6 +160,8 @@ class Api:
                         thumbnail_only=thumb,
                         collect_metadata=collect_meta,
                         pace=pace,
+                        login_limit=login_limit,
+                        proxy=proxy,
                         folder_names=folder_names,
                     )
                 elif mode == "new":
@@ -178,6 +185,8 @@ class Api:
                         max_profile_items=max_items,
                         collect_metadata=collect_meta,
                         pace=pace,
+                        login_limit=login_limit,
+                        proxy=proxy,
                     )
                 else:
                     ig_download.run_download(
@@ -200,6 +209,8 @@ class Api:
                         max_profile_items=max_items,
                         collect_metadata=collect_meta,
                         pace=pace,
+                        login_limit=login_limit,
+                        proxy=proxy,
                     )
             except Exception as exc:  # surfaced in live log
                 _emit_threadsafe({"type": "error", "message": str(exc)})
@@ -343,6 +354,25 @@ class Api:
         if self.stop_event:
             self.stop_event.set()
         return {"stopped": True}
+
+    # -- account safety + proxy --------------------------------------------
+    def login_usage(self):
+        """Instagram posts downloaded with the login today."""
+        return {"used": ig_download.LoginBudget(str(_data_dir())).used()}
+
+    def test_proxy(self, value: str):
+        """Try to reach Instagram through a proxy, without login."""
+        if self.worker and self.worker.is_alive():
+            return {"ok": False, "error": "wait until the download is done"}
+        try:
+            if not ig_download.set_proxy(value):
+                return {"ok": False, "error": "no proxy entered"}
+            reason = ig_download.check_proxy()
+            return {"ok": not reason, "error": reason}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        finally:
+            ig_download.set_proxy(None)  # every run sets its own
 
     # -- co-author / metadata controls ------------------------------------
     def coauthor_source(self):

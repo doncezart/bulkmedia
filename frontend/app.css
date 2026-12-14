@@ -333,7 +333,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .saved-note { font-size: 11px; color: var(--ok); font-weight: 500; opacity: 0; transition: opacity .3s; }
 .saved-note.show { opacity: 1; }
 .sheet-nav { display: flex; gap: 2px; padding: 8px 12px; border-bottom: 1px solid var(--line); overflow-x: auto; }
-.sheet-nav button { flex: none; height: 26px; padding: 0 9px; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--tx-3); font-size: 12px; }
+.sheet-nav button { flex: none; height: 26px; padding: 0 7px; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--tx-3); font-size: 12px; }
 .sheet-nav button:hover { color: var(--tx); }
 .sheet-nav button.on { color: var(--tx); background: var(--s3); }
 .sheet-body { position: relative; flex: 1; overflow: auto; padding: 0 20px 40px; scroll-behavior: smooth; }
@@ -439,3 +439,4 @@ tbody tr:last-child td { border-bottom: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+.banner .link { color: inherit; text-decoration: underline; }

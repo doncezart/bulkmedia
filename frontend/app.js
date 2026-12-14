@@ -35,6 +35,7 @@ const DEFAULTS = {
   tmpl: '{shortcode}',
   cookies: '', mode: 'fallback',
   pace: 'balanced',
+  loginLimit: '50', proxy: '',
   meta: true, coauthor: 'auto',
 };
 const S = (() => {
@@ -85,6 +86,8 @@ bindCheck('f-dry', 'dry'); bindCheck('f-meta', 'meta', paintCoauthor);
 bindValue('f-out', 'out', () => { updateOutAbs(); renderTarget(); });
 $('f-out').addEventListener('input', debounce(updateOutAbs, 250));
 bindValue('f-cookies', 'cookies', () => paintCookieState());
+bindValue('f-loginlimit', 'loginLimit', paintLoginUsage);
+bindValue('f-proxy', 'proxy', () => paintProxy());
 
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
@@ -93,15 +96,15 @@ function paintFormat() {
   $('fmt-audio').classList.toggle('hidden', S.kind !== 'audio');
 }
 const MODE_HINTS = {
-  fallback: 'Tries without logging in first, and only retries with cookies when a post is private or age-gated.',
-  always: 'Sends cookies on every request. Steadier on huge runs, but every request is tied to your account.',
+  fallback: 'Tries without logging in first, and only uses your login for posts that need it. If Instagram blocks downloads without login, the run stops and asks you first.',
+  always: 'Sends cookies on every request. Every request is tied to your account, which is the riskiest choice.',
   never: 'Ignores the cookies file. Private and age-gated posts will fail.',
 };
 function paintModeHint() { $('mode-hint').textContent = MODE_HINTS[S.mode] || ''; }
 const PACE_HINTS = {
   off: 'Fastest, but Instagram usually starts refusing requests after a few hundred posts.',
   fast: 'Fine for small batches (under ~200 posts).',
-  balanced: 'Recommended. Roughly 400–500 posts an hour, and rarely throttled.',
+  balanced: 'Recommended. Roughly 400–500 posts an hour.',
   gentle: 'For very large archives or an account that was recently throttled.',
 };
 function paintPaceHint() { $('pace-hint').textContent = PACE_HINTS[S.pace] || ''; }
@@ -129,7 +132,7 @@ function renderSummary() {
   if (S.mode === 'never') { sl.textContent = 'Off'; sl.classList.remove('warn'); }
   else if (S.cookies) { sl.textContent = `${baseName(S.cookies)} · ${S.mode === 'always' ? 'always' : 'when needed'}`; sl.classList.remove('warn'); }
   else { sl.textContent = 'No cookies.txt'; sl.classList.add('warn'); }
-  $('sum-pace').textContent = { off: 'Off', fast: 'Fast', balanced: 'Balanced', gentle: 'Gentle' }[S.pace];
+  $('sum-pace').textContent = { off: 'Off', fast: 'Fast', balanced: 'Balanced', gentle: 'Gentle' }[S.pace] + (S.proxy ? ' · proxy' : '');
 }
 const baseName = (p) => String(p || '').split(/[\\/]/).pop();
 
@@ -195,7 +198,7 @@ function startPolling(fast) {
 window.addEventListener('pywebviewready', () => {
   $('bridge-note').textContent = '';
   startPolling(false);
-  checkStatus(); updateOutAbs(); scanCookies(false); initTemplates(); refreshLibrary();
+  checkStatus(); updateOutAbs(); scanCookies(false); initTemplates(); refreshLibrary(); paintLoginUsage();
 });
 
 /* ═════════════ source: choose / paste / drop ═════════════ */
@@ -577,6 +580,8 @@ function buildOpts(retryOnly) {
     dry_run: S.dry,
     retry_failed: retryOnly || $('f-retry').checked,
     pace: S.pace,
+    login_limit: +S.loginLimit,
+    proxy: S.proxy || null,
     profile_url: profileUrl,
   };
   if (src.kind === 'export') {
@@ -596,10 +601,11 @@ function buildOpts(retryOnly) {
   return { ...common, mode: 'single', url_file: srcPath || profileUrl, collection };
 }
 
-async function start(retryOnly) {
+async function start(retryOnly, useLogin) {
   if (!src || running) return;
   const opts = retryOnly && lastOpts ? { ...lastOpts, retry_failed: true } : buildOpts(false);
-  lastOpts = opts;
+  lastOpts = { ...opts };
+  if (useLogin) opts.cookies_mode = 'always'; // this run only, after the user asked for it
   running = true;
   run = { mode: opts.mode, total: 0, ok: 0, fail: 0, skip: 0, t0: 0, processed: 0, stopReq: false,
     openDir: outAbs ? (opts.mode === 'multi' ? outAbs : outAbs.replace(/[\\/]$/, '') + sepOf(outAbs) + opts.collection) : null };
@@ -766,8 +772,22 @@ function onEvent(ev) {
     case 'rate_limit_abort':
       run.stopReq = true; run.fail++; run.processed++;
       if (run.mode === 'multi') collProg(ev, 'fail');
-      banner('Still throttled after several waits, so the run stopped to protect your account. Wait an hour, then start again with a gentler pace. It continues where it stopped.', true);
+      if (ev.anonymous_block) {
+        banner('Instagram stopped answering without a login. The run stopped instead of sending the rest through your account. Wait an hour and start again, or <button class="link" data-use-login>continue with my login</button>. That ties every request to your account and counts toward your daily limit.', true);
+      } else banner('Still throttled after several waits, so the run stopped. Wait an hour, then start again with a gentler pace. It continues where it stopped.', true);
       log('Stopped: repeated throttling', 'l-fail');
+      return;
+    case 'login_limit':
+      if (ev.stopped) {
+        run.stopReq = true;
+        banner(`Today's limit of ${nf(ev.limit)} posts with your login is used up, so the run stopped. It continues where it stopped tomorrow. <button class="link" data-sheet-open="login">Change the limit</button>`, true);
+      } else banner(`Today's limit of ${nf(ev.limit)} posts with your login is used up. Posts that need it wait for a later run; the rest continues.`);
+      log(`Daily login limit reached (${nf(ev.limit)} posts)`, 'l-warn');
+      return;
+    case 'proxy_failed':
+      run.stopReq = true;
+      banner('The proxy stopped working, so the run stopped. Your own address was not used. <button class="link" data-sheet-open="network">Check the proxy</button>', true);
+      log(`Proxy failed: ${ev.detail || ''}`, 'l-fail');
       return;
     case 'cookie_fallback':
       log(`  ↻ retried ${ev.shortcode} with cookies (${ev.first_error_category})`, 'l-warn');
@@ -799,6 +819,7 @@ function onEvent(ev) {
 }
 const lastPlatform = () => (src && src.platforms && Object.keys(src.platforms)[0]) || 'instagram';
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-sheet-open]'); if (b) openSheet(b.dataset.sheetOpen); });
+$('run-banner').addEventListener('click', (e) => { if (e.target.closest('[data-use-login]') && !running) start(false, true); });
 
 function finish({ summary, stopped, error }) {
   running = false;
@@ -827,6 +848,7 @@ function finish({ summary, stopped, error }) {
   paintRun();
   log(error ? 'Run failed.' : stopped ? 'Stopped.' : `Done · ${nf(run.ok)} saved, ${nf(run.fail)} failed, ${nf(run.skip)} skipped`, 'l-head');
   refreshLibrary();
+  paintLoginUsage();
 }
 
 /* ═════════════ demo run (no bridge) ═════════════ */
@@ -905,6 +927,29 @@ function paintCookieState() {
   }
   renderSummary();
 }
+async function paintLoginUsage() {
+  const limit = +S.loginLimit;
+  let used = 0;
+  if (hasBridge()) { try { used = (await api().login_usage()).used; } catch (e) { /* show 0 */ } }
+  $('login-usage').textContent = (limit ? `${nf(used)} of ${nf(limit)} used today. ` : `${nf(used)} used today. `)
+    + (limit ? 'Posts over the limit wait for another day.' : 'Without a limit, a big run can send hundreds of requests from your account.');
+}
+const PROXY_HINT = $('proxy-hint').textContent;
+function paintProxy(msg, bad) {
+  const h = $('proxy-hint');
+  h.textContent = msg || PROXY_HINT; h.classList.toggle('bad', !!bad);
+}
+$('btn-proxy').addEventListener('click', async () => {
+  const value = $('f-proxy').value.trim();
+  if (!value) { paintProxy('Enter a proxy address first.', true); return; }
+  if (!hasBridge()) { paintProxy('Testing needs the desktop app.', true); return; }
+  const b = $('btn-proxy'); b.disabled = true; paintProxy('Testing…');
+  try {
+    const r = await api().test_proxy(value);
+    paintProxy(r.ok ? 'Works: Instagram can be reached through this proxy.' : `Does not work: ${r.error}`, !r.ok);
+  } catch (e) { paintProxy(String(e), true); }
+  b.disabled = false;
+});
 $('btn-clear-coauth').addEventListener('click', async () => {
   if (!hasBridge()) { toast('Needs the desktop app.', true); return; }
   const r = await api().clear_coauthor_cache();
@@ -930,10 +975,10 @@ async function checkStatus() {
     setEng('jsruntime', js.ok, js.ok ? `${js.name}, ready for YouTube` : `YouTube may fail: ${js.error || 'missing'}`);
     setEng('ytdlp', yd.ok, yd.ok ? `version ${yd.version}` : (yd.error || 'missing'));
     setEng('ffmpeg', ff.ok, ff.ok ? (ff.source === 'sidecar' ? 'next to the app' : ff.path || 'on PATH') : 'missing: videos may have no sound');
-    setEng('instaloader', il.ok, il.ok ? 'ready for Instagram photos' : 'missing: photo posts will fail');
+    setEng('instaloader', il.ok, il.ok ? 'ready as a backup for photos' : 'missing: some photo posts may fail');
     setEng('impersonate', im.ok, im.ok ? 'Chrome (curl_cffi)' : (im.error || 'off'));
     $('btn-ffmpeg').classList.toggle('hidden', !!ff.ok);
-    const bad = !yd.ok, warn = !ff.ok || !il.ok || !im.ok;
+    const bad = !yd.ok, warn = !ff.ok || !il.ok || !im.ok || !js.ok;
     dot.className = 'health-dot ' + (bad ? 'bad' : warn ? 'warn' : 'ok');
     lbl.textContent = bad ? 'Broken' : warn ? 'Check' : 'Ready';
     $('rail-health').title = bad ? 'yt-dlp is missing' : warn ? 'Something optional is missing' : 'All engine parts ready';
@@ -1246,4 +1291,4 @@ $('p-open-file').addEventListener('click', () => peekItem && openPath(peekItem.s
 /* ═════════════ boot ═════════════ */
 paintFormat(); paintModeHint(); paintPaceHint(); paintCoauthor(); renderSummary();
 initTemplates(); updateOutAbs();
-setTimeout(() => { if (!hasBridge()) { checkStatus(); scanCookies(false); } }, 400);
+setTimeout(() => { if (!hasBridge()) { checkStatus(); scanCookies(false); paintLoginUsage(); } }, 400);

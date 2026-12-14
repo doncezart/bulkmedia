@@ -40,6 +40,7 @@ import shutil
 import sys
 import tempfile
 import time
+import urllib.parse
 from datetime import datetime, timezone
 
 try:
@@ -534,6 +535,8 @@ def resolve_source_urls_flat(path):
 # Name of the persisted co-author verdict cache (see the Instagram enrichment
 # section). Defined here so the log helpers below can treat it as a sidecar.
 _COAUTHOR_CACHE_FILE = "coauthor_cache.json"
+# Today's number of Instagram posts fetched with the login (see LoginBudget).
+_LOGIN_USAGE_FILE = "login_usage.json"
 
 # JSON files that live beside the logs but are not download logs themselves.
 SIDECAR_JSON = (
@@ -541,6 +544,7 @@ SIDECAR_JSON = (
     "bulkmedia_logs_manifest.json",
     "media_metadata.json",
     _COAUTHOR_CACHE_FILE,
+    _LOGIN_USAGE_FILE,
 )
 
 
@@ -573,11 +577,11 @@ def known_log_urls(log_dir, include_failed=True):
 def _is_settled(item):
     """True when a log entry is a final answer a normal run should not repeat.
 
-    ``dry_run`` entries downloaded nothing, and a clear throttle says nothing about
-    the post, so both are picked up again by the next run.
+    ``dry_run`` entries downloaded nothing, and a clear throttle or a used-up login
+    limit says nothing about the post, so the next run picks them up again.
     """
     status = item.get("status")
-    if status == "dry_run":
+    if status == "dry_run" or item.get("error_category") == "login_limit":
         return False
     return not (status == "failed" and _is_explicit_throttle(item))
 
@@ -586,10 +590,12 @@ def _is_explicit_throttle(result):
     """True when the site clearly said "slow down".
 
     yt-dlp also reports private posts as "rate-limit reached or login required",
-    so that wording alone proves nothing.
+    so that wording alone proves nothing. ``anonymous_block`` is set once a post
+    that worked before stopped loading too, which does prove it.
     """
     return (result.get("error_category") == "rate_limited"
-            and "login" not in (result.get("error_detail") or "").lower())
+            and (bool(result.get("anonymous_block"))
+                 or "login" not in (result.get("error_detail") or "").lower()))
 
 
 def default_log_path(log_dir, collection):
@@ -999,6 +1005,196 @@ def is_restricted_error(result):
     return any(marker in detail for marker in _RESTRICTED_ERROR_MARKERS)
 
 
+# Wording that is about this one post. Everything else that mentions a login
+# ("empty media response", "redirected to the login page", "confirm you're not a
+# bot") is also what a blocked connection looks like.
+_POST_NEEDS_LOGIN_MARKERS = (
+    "available to everyone",
+    "certain audiences",
+    "confirm your age",
+    "age-restricted",
+    "age restricted",
+    "restricted video",
+    "private video",
+    "video is private",
+    "account is private",
+    "registered users who follow",
+    "follow this account",
+)
+
+
+def post_needs_login(result):
+    """True when the site said that this particular post needs a login."""
+    detail = (result.get("error_detail") or "").lower()
+    return any(marker in detail for marker in _POST_NEEDS_LOGIN_MARKERS)
+
+
+class LoginGate:
+    """Decides whether a post that failed without login may use the account.
+
+    When Instagram blocks a connection, every post fails with "login required".
+    Retrying those with the cookies would push the whole run through the user's
+    account, so an unclear error is checked first against a post that loaded
+    without login before.
+    """
+
+    # With nothing to compare against, this many unclear posts in a row may use
+    # the login before the rest is treated as a block.
+    UNPROVEN = 3
+
+    def __init__(self, known_good=None):
+        self.known_good = dict(known_good or {})  # platform -> URL
+        self.unproven = 0
+
+    def worked(self, platform, url):
+        self.known_good[platform] = url
+        self.unproven = 0
+
+    def allows(self, result):
+        if post_needs_login(result):
+            return True
+        sample = self.known_good.get(result.get("platform"))
+        if sample:
+            return _site_answers(sample)
+        self.unproven += 1
+        return self.unproven <= self.UNPROVEN
+
+
+LOGIN_LIMIT_DEFAULT = 50
+
+
+class LoginBudget:
+    """How many Instagram posts may still use the login today.
+
+    The count lives next to the logs, so it survives restarts. A limit of 0 or
+    None only counts.
+    """
+
+    def __init__(self, log_dir=None, limit=LOGIN_LIMIT_DEFAULT):
+        self.path = os.path.join(log_dir or ".", _LOGIN_USAGE_FILE)
+        self.limit = int(limit or 0)
+        if self.limit < 0:
+            raise ValueError("The daily login limit cannot be negative.")
+        self._seen = set()
+
+    def used(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                data = json.load(f)
+            if data.get("date") == datetime.now().strftime("%Y-%m-%d"):
+                return max(0, int(data.get("count") or 0))
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        return 0
+
+    def take(self, media_id):
+        """Count one post. False when today's limit is already used up."""
+        if media_id in self._seen:
+            return True
+        used = self.used()
+        if self.limit and used >= self.limit:
+            return False
+        self._seen.add(media_id)
+        try:
+            tmp = f"{self.path}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"date": datetime.now().strftime("%Y-%m-%d"),
+                           "count": used + 1}, f)
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
+        return True
+
+
+# Set for the duration of a run; None means nothing is counted (single calls).
+_LOGIN_BUDGET = None
+
+
+def set_login_budget(budget):
+    global _LOGIN_BUDGET
+    _LOGIN_BUDGET = budget
+    return budget
+
+
+def _may_use_login(platform, media_id):
+    return (platform != "instagram" or _LOGIN_BUDGET is None
+            or _LOGIN_BUDGET.take(media_id))
+
+
+# ---------------------------------------------------------------------------
+# Proxy
+# ---------------------------------------------------------------------------
+#
+# Used for every request WITHOUT the login and never for one with it: the login
+# already says whose request it is, and an unfamiliar address next to it looks
+# more suspicious, not less. When the proxy fails the request fails; nothing
+# falls back to the real address.
+_PROXY = None
+PROXY_SCHEMES = ("http", "https", "socks4", "socks4a", "socks5", "socks5h")
+
+
+def normalize_proxy(value):
+    """``host:port`` or ``scheme://[user:pass@]host:port`` -> URL, "" -> None."""
+    text = (value or "").strip()
+    if not text:
+        return None
+    if "://" not in text:
+        text = "http://" + text
+    try:
+        parts = urllib.parse.urlsplit(text)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        host = port = None
+        parts = urllib.parse.urlsplit("")
+    scheme = parts.scheme.lower()
+    if scheme not in PROXY_SCHEMES or not host or not port:
+        raise ValueError("The proxy must look like host:port, http://host:port or "
+                         "socks5://user:password@host:port.")
+    # The "h"/"a" variants let the proxy look up host names too, so the names do
+    # not go to the local DNS server.
+    scheme = {"socks5": "socks5h", "socks4": "socks4a"}.get(scheme, scheme)
+    return f"{scheme}://{parts.netloc}"
+
+
+def set_proxy(value):
+    """Set the proxy for requests without login (None/"" = no proxy)."""
+    global _PROXY
+    _PROXY = normalize_proxy(value)
+    return _PROXY
+
+
+def _hide_proxy_password(text):
+    """Keep proxy logins out of logs and error messages."""
+    if not _PROXY or not text:
+        return text
+    auth = urllib.parse.urlsplit(_PROXY).netloc.rpartition("@")[0]
+    return text.replace(auth, "***") if auth else text
+
+
+def check_proxy(timeout=20):
+    """None when Instagram can be reached through the proxy, else the reason."""
+    if not _PROXY:
+        return None
+    opts = _ydl_opts(skip_download=True)
+    opts["socket_timeout"] = timeout
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.urlopen("https://www.instagram.com/robots.txt").read()
+    except Exception as e:
+        if getattr(e, "status", None):  # the site itself answered
+            return None
+        return _hide_proxy_password(strip_ansi(str(e))) or type(e).__name__
+    return None
+
+
+def _require_proxy():
+    """Stop before the first post when the proxy is set but does not work."""
+    reason = check_proxy()
+    if reason:
+        raise ValueError("The proxy does not work, so nothing was downloaded and your "
+                         f"own address was not used. ({reason[:200]})")
+
+
 # ---------------------------------------------------------------------------
 # Filename template system
 # ---------------------------------------------------------------------------
@@ -1400,6 +1596,8 @@ def _ydl_opts(outtmpl=None, cookies_file=None, skip_download=False, noplaylist=T
         opts["outtmpl"] = outtmpl
     if cookies_file:
         opts["cookiefile"] = _cookie_stream(cookies_file)
+    elif _PROXY:
+        opts["proxy"] = _PROXY
     if js_runtime() == "node":  # yt-dlp only looks for deno by default
         opts["js_runtimes"] = {"deno": {}, "node": {}}
     return _apply_ffmpeg(opts)
@@ -1410,6 +1608,10 @@ def yt_extract_info(url, cookies_file, sink=None, capture=False):
     # With capture=True the Instagram JSON body is tee'd into `sink` so the
     # metadata layer can read co-authors etc. without a second request.
     opts = _ydl_opts(skip_download=True, cookies_file=cookies_file, noplaylist=False)
+    if detect_platform(url) == "instagram":
+        # Photos have no "formats". Without this yt-dlp throws away everything it
+        # just read about the post, and it has to be looked up a second time.
+        opts["ignore_no_formats_error"] = True
     cap_sink = sink if (capture and sink is not None) else None
     ydl = (_make_capturing_ydl(opts, cap_sink) if cap_sink is not None
            else yt_dlp.YoutubeDL(opts))
@@ -1528,6 +1730,21 @@ def expand_profile_url(profile_url, cookies_file=None, max_items=None):
     return _flat_entries(profile_url, cookies_file, max_items) or [profile_url]
 
 
+def _list_profile(profile_url, cookies, cookies_mode, max_items):
+    """expand_profile_url with the same cookie policy as the downloads."""
+    if not cookies or cookies_mode == COOKIES_MODE_NEVER:
+        return expand_profile_url(profile_url, None, max_items)
+    if cookies_mode == COOKIES_MODE_FALLBACK:
+        try:
+            return expand_profile_url(profile_url, None, max_items)
+        except yt_dlp.utils.DownloadError as e:
+            detail = strip_ansi(str(e))
+            if not is_restricted_error({"status": "failed", "error_detail": detail,
+                                        "error_category": classify_error(detail)}):
+                raise
+    return expand_profile_url(profile_url, cookies, max_items)
+
+
 def yt_download_carousel(url, output_dir, shortcode, cookies_file,
                          filename_template="{shortcode}", file_index=0,
                          platform="instagram", media_format="mp4", format_adv=None):
@@ -1546,7 +1763,134 @@ def yt_download_carousel(url, output_dir, shortcode, cookies_file,
 
 
 # ---------------------------------------------------------------------------
-# instaloader wrapper
+# Instagram posts, saved from the first lookup
+# ---------------------------------------------------------------------------
+
+def _post_slides(info):
+    """Slides of an Instagram post as yt-dlp returned them, or [] if incomplete."""
+    slides = info.get("entries")
+    slides = [info] if slides is None else list(slides)
+    if any(not s or not (s.get("formats") or s.get("thumbnails")) for s in slides):
+        return []
+    return slides
+
+
+def _image_ext(data):
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    if data[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1"):
+        return "heic"
+    if data[4:12] == b"ftypavif":
+        return "avif"
+    return None
+
+
+_RE_IMAGE_CROP = re.compile(r"(?:^|_)c\d+\.\d")
+_RE_IMAGE_SIZE = re.compile(r"(?:^|_)[sp](\d+)x(\d+)")
+
+
+def _image_rank(thumb):
+    """Sort key for one picture link: uncropped first, then the largest.
+
+    Without a login Instagram leaves out the sizes, and yt-dlp's own order is then
+    alphabetical. The link still says what was done to the picture: ``s480x480``
+    is a smaller copy, ``c0.135.1080.1080a`` a crop, and neither means the full one.
+    """
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(thumb["url"]).query)
+    edits = (query.get("stp") or [""])[0]
+    if thumb.get("width") and thumb.get("height"):
+        area = thumb["width"] * thumb["height"]
+    else:
+        size = _RE_IMAGE_SIZE.search(edits)
+        area = int(size[1]) * int(size[2]) if size else float("inf")
+    return (not _RE_IMAGE_CROP.search(edits), area)
+
+
+def _save_image(ydl, slide):
+    """Save the largest picture of one slide and return its path."""
+    url = max(slide["thumbnails"], key=_image_rank)["url"]
+    request = yt_dlp.networking.Request(
+        url, headers={"Referer": "https://www.instagram.com/"})
+    with ydl.urlopen(request) as resp:
+        data = resp.read()
+        expected = resp.headers.get("Content-Length")
+        encoded = resp.headers.get("Content-Encoding")
+    if not encoded and expected and expected.isdigit() and int(expected) != len(data):
+        raise RuntimeError(f"image incomplete: {len(data)} of {expected} bytes")
+    ext = _image_ext(data)
+    if not ext:
+        raise RuntimeError("Instagram did not send an image")
+    title = slide.get("title") or ""
+    if title.startswith("Video by "):  # yt-dlp's name for every post
+        title = "Post by " + title[len("Video by "):]
+    path = ydl.prepare_filename({**slide, "ext": ext, "title": title})
+    with open(path + ".part", "wb") as f:
+        f.write(data)
+    os.replace(path + ".part", path)
+    return path
+
+
+def save_instagram_post(info, output_dir, shortcode, cookies_file=None,
+                        filename_template="{shortcode}", file_index=0,
+                        media_format="mp4", format_adv=None, cover_only=False):
+    """Save every slide of a post from ``info``, without looking it up again.
+
+    yt-dlp reads photos but does not download them, so those are fetched here from
+    the links it found; videos still go through yt-dlp. Either the whole post is
+    saved or an error is raised and nothing of it is left behind: a post with
+    missing slides must not look finished to the next run.
+    """
+    slides = _post_slides(info)
+    if not slides:
+        raise RuntimeError("Instagram sent no media links for this post")
+    numbered = len(slides) > 1 and not cover_only
+    if cover_only:
+        slides = slides[:1]
+    os.makedirs(output_dir, exist_ok=True)
+    # A slide's own id is not the post's, so all slides share the shortcode.
+    base = build_outtmpl(filename_template, output_dir, file_index, "instagram")
+    base = base.replace("%(id)s", shortcode)
+    before = set(_finished_files(output_dir))
+    try:
+        for n, slide in enumerate(slides, 1):
+            outtmpl = (base.replace(".%(ext)s", f"_{n:02d}.%(ext)s")
+                       if numbered else base)
+            is_video = bool(slide.get("formats")) and not cover_only
+            opts = _ydl_opts(outtmpl=outtmpl, cookies_file=cookies_file,
+                             media_format=media_format if is_video else "mp4",
+                             format_adv=format_adv)
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                if not is_video:
+                    _save_image(ydl, slide)
+                    continue
+                try:
+                    ydl.process_ie_result(ydl.sanitize_info(slide, True), download=True)
+                except yt_dlp.utils.DownloadError:
+                    # "Audio only" has nothing to take from a silent clip.
+                    if not (numbered and media_format == "mp3"
+                            and all(f.get("acodec") == "none" for f in slide["formats"])):
+                        raise
+        saved = [f for f in _finished_files(output_dir)
+                 if f not in before or shortcode in f]
+        if not saved:
+            raise RuntimeError("nothing was saved for this post")
+        return [os.path.join(output_dir, f) for f in saved]
+    except Exception:
+        for name in _finished_files(output_dir):
+            if name not in before and shortcode in name:
+                try:
+                    os.remove(os.path.join(output_dir, name))
+                except OSError:
+                    pass
+        raise
+
+
+# ---------------------------------------------------------------------------
+# instaloader wrapper (backup for posts yt-dlp cannot read)
 # ---------------------------------------------------------------------------
 
 def _apply_instaloader_cookies(L, cookies_file):
@@ -1585,6 +1929,10 @@ def instaloader_download(url, output_dir, cookies_file=None, download_videos=Fal
     """
     if not _INSTALOADER_AVAILABLE:
         raise RuntimeError("instaloader is not installed. Run: pip install instaloader")
+    if _PROXY and not cookies_file:
+        # instaloader opens new connections that ignore the session's proxy.
+        raise RuntimeError("yt-dlp could not read this post, and the backup "
+                           "(instaloader) does not support the proxy")
     shortcode = shortcode_from_url(url)
     if shortcode == "unknown":
         raise RuntimeError(f"Cannot extract shortcode from URL: {url}")
@@ -1599,6 +1947,7 @@ def instaloader_download(url, output_dir, cookies_file=None, download_videos=Fal
         save_metadata=False,
         post_metadata_txt_pattern="",
         quiet=True,
+        max_connection_attempts=1,  # this app does its own waiting
     )
     _apply_instaloader_cookies(L, cookies_file)
     try:
@@ -2068,13 +2417,17 @@ def _fetch_instagram_node(shortcode, cookies_file=None):
     """Raw Instagram media node for one post, or None. Never raises."""
     if not _INSTALOADER_AVAILABLE or not shortcode or shortcode == "unknown":
         return None
+    if cookies_file and not _may_use_login("instagram", shortcode):
+        return None  # today's login limit is used up
+    if _PROXY and not cookies_file:
+        return None  # instaloader would bypass the proxy
     try:
         import instaloader
         L = instaloader.Instaloader(
             quiet=True, download_pictures=False, download_videos=False,
             download_video_thumbnails=False, download_geotags=False,
             download_comments=False, save_metadata=False,
-            post_metadata_txt_pattern="")
+            post_metadata_txt_pattern="", max_connection_attempts=1)
         if cookies_file:
             _apply_instaloader_cookies(L, cookies_file)
         post = instaloader.Post.from_shortcode(L.context, shortcode)
@@ -2141,7 +2494,8 @@ def _fetch_instagram_public(shortcode, timeout=20):
         for tmpl in _IG_PUBLIC_URLS:
             try:
                 resp = creq.get(tmpl.format(sc=shortcode), headers=headers,
-                                impersonate="chrome", timeout=timeout)
+                                impersonate="chrome", timeout=timeout,
+                                proxy=_PROXY)
             except Exception:
                 continue
             if resp.status_code != 200:
@@ -2153,6 +2507,8 @@ def _fetch_instagram_public(shortcode, timeout=20):
                 break
     except ImportError:
         # No impersonation backend: try a plain fetch as a last resort.
+        if _PROXY:
+            return None  # urllib cannot use every kind of proxy
         try:
             import urllib.request
             req = urllib.request.Request(
@@ -2293,6 +2649,8 @@ def _ig_node_fields(node):
     caption = _ig_caption(node)
     tags, mentions = _hashtags_mentions(caption)
     carousel = _num(node.get("_mediacount") or node.get("carousel_media_count"))
+    if carousel is None and isinstance(node.get("carousel_media"), list):
+        carousel = len(node["carousel_media"]) or None
     if carousel is None and node.get("media_type") == 8:
         carousel = 0  # a carousel, but this shape omits the slide count
     return _drop_empty({
@@ -2787,8 +3145,12 @@ def _download_url_once_impl(url, output_dir, cookies_file, dry_run,
 
     if thumbnail_only:
         try:
-            outtmpl = build_outtmpl(filename_template, output_dir, file_index, platform)
-            yt_download_thumbnail(url, outtmpl, cookies_file, format_adv)
+            if platform == "instagram" and _post_slides(info):
+                save_instagram_post(info, output_dir, shortcode, cookies_file,
+                                    filename_template, file_index, cover_only=True)
+            else:
+                outtmpl = build_outtmpl(filename_template, output_dir, file_index, platform)
+                yt_download_thumbnail(url, outtmpl, cookies_file, format_adv)
             saved_files = find_saved_files(output_dir, shortcode)
             # Thumbnail ext is .jpg/.webp — fall back to any new image file.
             if not saved_files:
@@ -2811,6 +3173,26 @@ def _download_url_once_impl(url, output_dir, cookies_file, dry_run,
             r.update({"status": "failed", "error_category": "other_error",
                       "error_detail": strip_ansi(str(e)), "timestamp": timestamp})
             return r
+
+    if platform == "instagram" and media_type in ("image_only", "carousel") \
+            and _post_slides(info):
+        kind = "carousel" if media_type == "carousel" else "image"
+        r = _result_base(url, media_id, platform, username, author, title,
+                         caption, kind, fmt)
+        r["timestamp"] = timestamp
+        try:
+            saved = save_instagram_post(info, output_dir, shortcode, cookies_file,
+                                        filename_template, file_index, fmt, format_adv)
+            r.update({"status": "ok", "saved_path": saved[0]})
+            if kind == "carousel":
+                r["carousel_count"] = len(saved)
+        except Exception as e:
+            detail = strip_ansi(str(e))
+            cat = classify_error(detail, platform)
+            r.update({"status": "failed", "error_detail": detail,
+                      "error_category": cat if cat in ("rate_limited", "network_error")
+                      else "no_files_saved"})
+        return r
 
     if media_type == "image_only":
         if platform != "instagram":
@@ -2977,7 +3359,11 @@ def _download_url_once(url, output_dir, cookies_file, dry_run,
     ig_caption = meta.pop("ig_caption", None)
     if ig_caption and not (result.get("caption") or "").strip():
         result["caption"] = ig_caption
-    result.update(meta)
+    # What the download itself found out wins over "unknown".
+    result.update({k: v for k, v in meta.items()
+                   if v is not None or result.get(k) is None})
+    if result.get("error_detail"):
+        result["error_detail"] = _hide_proxy_password(result["error_detail"])
     # Keep the actor keys consistent with the resolved creator list: the
     # primary handle wins over yt-dlp's raw (often numeric) uploader_id.
     creators = result.get("creators") or []
@@ -2992,13 +3378,18 @@ def download_url(url, output_dir, cookies_file, dry_run,
                  filename_template="{shortcode}", file_index=0,
                  cookies_mode=COOKIES_MODE_FALLBACK,
                  media_format="mp4", thumbnail_only=False, format_adv=None,
-                 collect_metadata=True, cookies_for_meta=None):
+                 collect_metadata=True, cookies_for_meta=None, login_gate=None):
     """Download a single URL, applying the cookie policy.
 
     Default policy (``"fallback"``): the first attempt always runs WITHOUT
     cookies. Cookies are sent on a second attempt only when the first one
     failed because the content is age-restricted or private/login-gated.
     ``"always"`` uses cookies on the first attempt; ``"never"`` ignores them.
+
+    ``login_gate`` (a LoginGate) can veto that second attempt when the site is
+    blocking the connection rather than the post: the result then comes back as
+    ``rate_limited`` with ``anonymous_block``. A used-up daily limit gives
+    ``login_limit``.
 
     Every returned result carries ``used_cookies`` and ``cookie_fallback`` so
     callers (and the log) can tell exactly what happened.
@@ -3013,7 +3404,19 @@ def download_url(url, output_dir, cookies_file, dry_run,
         result["cookie_fallback"] = False
         return result
 
+    platform, media_id = detect_platform(url), extract_media_id(url)
+    limit_text = ("Needs your login, but today's login limit is used up. "
+                  "It is picked up again by a later run.")
+
     if cookies_mode == COOKIES_MODE_ALWAYS:
+        if not _may_use_login(platform, media_id):
+            result = _result_base(url, media_id, platform, None, None, None, "",
+                                  "unknown", (media_format or "mp4").lower())
+            result.update({"status": "failed", "error_category": "login_limit",
+                           "error_detail": limit_text, "used_cookies": False,
+                           "cookie_fallback": False,
+                           "timestamp": datetime.now(timezone.utc).isoformat()})
+            return result
         result = _download_url_once(url, output_dir, cookies_file, dry_run,
                                     filename_template, file_index,
                                     media_format, thumbnail_only, format_adv,
@@ -3036,6 +3439,16 @@ def download_url(url, output_dir, cookies_file, dry_run,
     result["cookie_fallback"] = False
 
     if is_restricted_error(result):
+        if login_gate is not None and not login_gate.allows(result):
+            result["error_category"] = "rate_limited"
+            result["anonymous_block"] = True
+            return result
+        if not _may_use_login(platform, media_id):
+            result["first_error_category"] = result.get("error_category")
+            result["first_error_detail"] = result.get("error_detail")
+            result["error_category"] = "login_limit"
+            result["error_detail"] = limit_text
+            return result
         retry = _download_url_once(url, output_dir, cookies_file, dry_run,
                                    filename_template, file_index,
                                    media_format, thumbnail_only, format_adv,
@@ -3084,7 +3497,7 @@ def _warn_no_ffmpeg(progress_cb):
 
 def _warn_no_instaloader():
     if not _INSTALOADER_AVAILABLE:
-        print("Warning: instaloader not installed — image-only downloads will fail.\n"
+        print("Warning: instaloader not installed. It is the backup for some photo posts.\n"
               "Install with: pip install instaloader", file=sys.stderr)
 
 
@@ -3179,9 +3592,19 @@ def _run_url_list(
     skipped_disk = 0
     throttle_waits = 0
     unclear_streak = 0
+    # Posts that loaded without login: what "is it me or the post?" is tested on.
+    known_good = {}
+    for it in log["items"]:
+        if it.get("status") == "ok" and it.get("url") and not it.get("used_cookies"):
+            known_good[it.get("platform") or detect_platform(it["url"])] = it["url"]
+    gate = LoginGate(known_good)
     last_ok = next((it.get("url") for it in reversed(log["items"])
-                    if it.get("status") == "ok"), None)
+                    if it.get("status") == "ok"
+                    and (cookies_mode == COOKIES_MODE_ALWAYS
+                         or not it.get("used_cookies"))), None)
     aborted = False
+    stop_reason = None
+    limit_told = False
     cookie_fallbacks = 0
     wall_streak = 0  # consecutive login-wall failures with no cookies in play
     i = 0
@@ -3206,6 +3629,7 @@ def _run_url_list(
             "skipped_disk": skipped_disk,
             "cookie_fallbacks": cookie_fallbacks,
             "aborted": aborted,
+            "stop_reason": stop_reason,
             "last_updated": datetime.now(timezone.utc).isoformat(),
         }
 
@@ -3248,8 +3672,34 @@ def _run_url_list(
                               thumbnail_only=thumbnail_only,
                               format_adv=format_adv,
                               collect_metadata=collect_metadata,
-                              cookies_for_meta=cookies)
+                              cookies_for_meta=cookies, login_gate=gate)
         result["collection"] = collection
+
+        if result.get("error_category") == "login_limit":
+            used_up = _LOGIN_BUDGET.limit if _LOGIN_BUDGET else 0
+            if cookies_mode == COOKIES_MODE_ALWAYS:
+                aborted, stop_reason = True, "login_limit"
+                print(f"\n  Daily login limit reached ({used_up} posts) - stopping.")
+                if progress_cb:
+                    progress_cb({"type": "login_limit", "limit": used_up, "stopped": True})
+                break
+            if not limit_told:
+                limit_told = True
+                print(f"  Daily login limit reached ({used_up} posts): posts that need "
+                      "it are left for a later run.")
+                if progress_cb:
+                    progress_cb({"type": "login_limit", "limit": used_up, "stopped": False})
+
+        if (_PROXY and result.get("status") == "failed" and not result.get("used_cookies")
+                and (result.get("error_category") == "network_error"
+                     or "proxy" in (result.get("error_detail") or "").lower())):
+            reason = check_proxy()
+            if reason:
+                aborted, stop_reason = True, "proxy"
+                print(f"\n  The proxy stopped working - stopping. {reason[:200]}")
+                if progress_cb:
+                    progress_cb({"type": "proxy_failed", "detail": reason[:300]})
+                break
 
         if result.get("cookie_fallback"):
             cookie_fallbacks += 1
@@ -3276,10 +3726,11 @@ def _run_url_list(
                 throttle_waits += 1
                 if throttle_waits > len(_RATE_LIMIT_DELAYS):
                     print(f"\n  Still throttled after {len(_RATE_LIMIT_DELAYS)} waits - saving progress and aborting.")
-                    aborted = True
+                    aborted, stop_reason = True, "throttled"
                     if progress_cb:
                         progress_cb({"type": "rate_limit_abort",
-                                     "consecutive": throttle_waits})
+                                     "consecutive": throttle_waits,
+                                     "anonymous_block": bool(result.get("anonymous_block"))})
                     upsert_log_entry(log, result)
                     counts["failed"] = counts.get("failed", 0) + 1
                     dirty += 1
@@ -3295,7 +3746,11 @@ def _run_url_list(
             unclear_streak = 0
         upsert_log_entry(log, result)
         if result.get("status") == "ok":
-            last_ok = url
+            if not result.get("used_cookies"):
+                gate.worked(result.get("platform") or platform, url)
+                last_ok = url
+            elif cookies_mode == COOKIES_MODE_ALWAYS:
+                last_ok = url
 
         status = result["status"]
         counts[status] = counts.get(status, 0) + 1
@@ -3352,8 +3807,12 @@ def _run_url_list(
             dirty = 0
             last_flush = time.monotonic()
         i += 1
-        if pace and i < len(urls) and not (stop_event and stop_event.is_set()):
-            _pace_wait(pace, stop_event)
+        # Requests with the login are never sent faster than the gentle pace.
+        wait = pace
+        if result.get("used_cookies") and platform == "instagram" and _LOGIN_BUDGET:
+            wait = max(pace or (0, 0), PACE_PRESETS["gentle"])
+        if wait and i < len(urls) and not (stop_event and stop_event.is_set()):
+            _pace_wait(wait, stop_event)
 
     final_summary = _summary(i)
     if dirty:
@@ -3408,6 +3867,13 @@ def _run_url_list(
     return final_summary
 
 
+def _use_proxy(proxy, cookies, cookies_mode):
+    """Set this run's proxy, and stop right away if it is needed but broken."""
+    set_proxy(proxy)
+    if not (cookies and cookies_mode == COOKIES_MODE_ALWAYS):
+        _require_proxy()
+
+
 def run_download(
     url_file,
     collection,
@@ -3429,6 +3895,8 @@ def run_download(
     collect_metadata=True,
     collection_name=None,
     pace=None,
+    login_limit=LOGIN_LIMIT_DEFAULT,
+    proxy=None,
 ):
     """
     Download URLs from url_file into <output_base>/<collection>/ (Single mode).
@@ -3446,6 +3914,8 @@ def run_download(
     filename_template: how to name output files — see FILENAME_VARIABLE_DOCS.
     media_format: "mp4" (video) or "mp3" (audio-only extract via ffmpeg).
     thumbnail_only: save cover art only (YouTube thumbnail mode), no media.
+    login_limit: Instagram posts per day that may use the cookies (0 = no limit).
+    proxy: HTTP/SOCKS proxy for requests without login (see normalize_proxy).
     progress_cb: optional callable(event_dict) for real-time progress reporting.
     stop_event:  optional threading.Event; set to cancel cleanly mid-run.
     Returns the final summary dict.
@@ -3466,8 +3936,9 @@ def run_download(
     if log_file is None:
         log_file = default_log_path(log_dir, collection)
 
+    _use_proxy(proxy, cookies, cookies_mode)
     if profile_url:
-        urls = expand_profile_url(profile_url, cookies, max_profile_items)
+        urls = _list_profile(profile_url, cookies, cookies_mode, max_profile_items)
     else:
         urls = _resolve_single_source(url_file, collection)
     if not urls:
@@ -3478,6 +3949,7 @@ def run_download(
 
     reset_meta_state()
     load_coauthor_cache(log_dir)
+    set_login_budget(LoginBudget(log_dir, login_limit))
     summary = _run_url_list(
         urls, collection, log_file, output_dir,
         cookies=cookies, cookies_mode=cookies_mode,
@@ -3512,6 +3984,8 @@ def run_download_multi(
     collect_metadata=True,
     pace=None,
     folder_names=None,
+    login_limit=LOGIN_LIMIT_DEFAULT,
+    proxy=None,
 ):
     """Download a whole collection export, one folder + log per collection.
 
@@ -3558,6 +4032,7 @@ def run_download_multi(
     if not dry_run and not thumbnail_only:
         _warn_no_ffmpeg(progress_cb)
 
+    _use_proxy(proxy, cookies, cookies_mode)
     if folder_names:
         names = dict(export.get("collection_names") or {})
         if isinstance(folder_names, dict):
@@ -3570,6 +4045,7 @@ def run_download_multi(
     # cache so a URL saved in several collections is only looked up once.
     reset_meta_state()
     load_coauthor_cache(log_dir)
+    set_login_budget(LoginBudget(log_dir, login_limit))
 
     counts = {cid: len(export["collections"][cid]) for cid in only}
     grand = sum(counts.values())
@@ -3674,6 +4150,8 @@ def run_download_new(
     format_adv=None,
     collect_metadata=True,
     pace=None,
+    login_limit=LOGIN_LIMIT_DEFAULT,
+    proxy=None,
 ):
     """Download only posts not already recorded in any log (New-posts mode).
 
@@ -3695,8 +4173,9 @@ def run_download_new(
     if not dry_run and not thumbnail_only:
         _warn_no_ffmpeg(progress_cb)
 
+    _use_proxy(proxy, cookies, cookies_mode)
     if profile_url:
-        urls = expand_profile_url(profile_url, cookies, max_profile_items)
+        urls = _list_profile(profile_url, cookies, cookies_mode, max_profile_items)
     else:
         urls = resolve_source_urls_flat(source_path)
     known = known_log_urls(log_dir or ".", include_failed=not retry_failed)
@@ -3722,6 +4201,7 @@ def run_download_new(
 
     reset_meta_state()
     load_coauthor_cache(log_dir)
+    set_login_budget(LoginBudget(log_dir, login_limit))
     summary = _run_url_list(
         fresh, collection, log_file, output_dir,
         cookies=cookies, cookies_mode=cookies_mode,
@@ -3825,6 +4305,14 @@ def main():
                         help=("Random pause between URLs: off, fast (0.5-1.5 s), "
                               "balanced (2-5 s) or gentle (5-12 s). Use balanced "
                               "or gentle for runs of hundreds of posts."))
+    parser.add_argument("--login-limit", type=int, default=LOGIN_LIMIT_DEFAULT,
+                        metavar="N",
+                        help=("Instagram posts per day that may use your cookies "
+                              f"(default: {LOGIN_LIMIT_DEFAULT}, 0 = no limit)."))
+    parser.add_argument("--proxy", metavar="URL",
+                        help=("Proxy for requests without your login, e.g. "
+                              "socks5://127.0.0.1:1080. Requests with your login "
+                              "never use it. Can also be set as BULKMEDIA_PROXY."))
     parser.add_argument("--named-folders", action="store_true",
                         help=("Multi mode: name media folders after the "
                               "collection names instead of their numeric ids."))
@@ -3836,7 +4324,8 @@ def main():
                   dry_run=args.dry_run, filename_template=args.filename_template,
                   media_format=args.media_format, thumbnail_only=args.thumbnail_only,
                   collect_metadata=not args.no_metadata,
-                  pace=args.pace,
+                  pace=args.pace, login_limit=args.login_limit,
+                  proxy=args.proxy or os.environ.get("BULKMEDIA_PROXY"),
                   format_adv={"container": args.merge_container,
                               "video_quality": args.video_quality,
                               "audio_quality": args.audio_quality,

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IG Bulk Collector
 // @namespace    https://github.com/doncezart/IGbulkCollector
-// @version      2.9.0
+// @version      2.10.0
 // @description  Load and collect Instagram post URLs (API-first with scroll fallback)
 // @author       doncezart
 // @license      MIT
@@ -67,11 +67,26 @@
     STALE_DAYS: 30,       // suggest a full rescan when the index is older than this
     RETRIES: 3,
   };
-  // Pause between API calls. Fixed at 800ms: faster means fewer waits but higher
-  // odds Instagram flags the burst as a bot. (The old slider for this never made
-  // a visible difference, so the knob is gone.)
-  const API_DELAY_MS = 800;
-  const apiPace = () => (API_DELAY_MS > 0 ? sleepMs(API_DELAY_MS) : Promise.resolve());
+  // Every scan request carries the user's login, so it is paced like someone
+  // scrolling: an uneven pause after each page and a longer rest now and then.
+  // There is no setting for this: going faster only risks the account.
+  const PACE = { page: [2000, 4500], restEvery: [20, 30], rest: [20000, 45000] };
+  const THROTTLE_WAITS = [30000, 60000]; // after "slow down" (429); then the scan stops
+  const between = ([lo, hi]) => lo + Math.random() * (hi - lo);
+  let pagesToRest = Math.round(between(PACE.restEvery));
+  // Waits in short steps, so Stop works during a long rest too.
+  async function waitUnlessStopped(ms) {
+    const until = Date.now() + ms;
+    while (!api.aborted && Date.now() < until) await sleepMs(Math.min(250, until - Date.now()));
+  }
+  async function apiPace() {
+    pagesToRest -= 1;
+    if (pagesToRest > 0) return waitUnlessStopped(between(PACE.page));
+    pagesToRest = Math.round(between(PACE.restEvery));
+    const ms = between(PACE.rest);
+    logStep(`Resting ${Math.round(ms / 1000)} s so Instagram does not see a burst of requests.`);
+    return waitUnlessStopped(ms);
+  }
   // True when api.buffer already mirrors the store (loaded on page boot):
   // re-reading it on Start is the "waiting for cache that's already there" bug.
   let cacheFresh = false;
@@ -303,7 +318,13 @@
       // can show the REAL reason for multi-second gaps (not the slider).
       last = res.status;
       rateLimited++;
-      await sleepMs(2000 * (2 ** (a - 1)));
+      if (a === API_CFG.RETRIES) break;
+      const ms = res.status === 429 ? THROTTLE_WAITS[a - 1] : 2000 * (2 ** (a - 1));
+      logStep(`Instagram answered ${res.status}. Waiting ${Math.round(ms / 1000)} s.`);
+      await waitUnlessStopped(ms);
+    }
+    if (last === 429) {
+      throw Object.assign(new Error('Instagram asked us to slow down'), { throttled: true });
     }
     throw new Error(`${API_SAVED} failed after ${API_CFG.RETRIES} tries (last ${last})`);
   }
@@ -333,7 +354,7 @@
     api.pages += 1;
     api.done = !json.more_available || !json.next_max_id || raw.length === 0;
     await apiSavePage(idx, freshItems, apiMetaNow()).catch(() => {});
-    await apiPace();
+    if (!api.done) await apiPace();
     lastCallS = +((performance.now() - t0) / 1000).toFixed(1);
     return freshItems;
   }
@@ -475,7 +496,7 @@
           if (probe && probe.length && onPage) onPage(probe);
           if (!api.done) { logStep('bookmark was stale - continuing where it really stopped…'); onProgress && onProgress('bookmark was stale - continuing where it really stopped…'); api.probeNote = 'ending re-verified, then resumed'; }
           else { api.probeNote = 'ending verified with a probe page'; logStep(api.probeNote); }
-        } catch (e) { if (api.aborted) throw e; api.probeNote = 'ending probe failed - trusted the old flag'; logStep(api.probeNote); }
+        } catch (e) { if (api.aborted || e.throttled) throw e; api.probeNote = 'ending probe failed - trusted the old flag'; logStep(api.probeNote); }
       } else if (api.done && !api.cursor) {
         api.probeNote = 'no bookmark to check past - ending unverified (Clear forces a from-zero check)';
         logStep(api.probeNote);
@@ -486,7 +507,7 @@
         // A failed top-up must never read as "checked, nothing new": keep the
         // cached result but say out loud that the newest saves went unverified.
         try { await apiTopUp(onProgress); }
-        catch (e) { if (api.aborted) throw e; api.topUpNote = `top-up failed (${e.message}) - the newest saves were NOT checked`; }
+        catch (e) { if (api.aborted || e.throttled) throw e; api.topUpNote = `top-up failed (${e.message}) - the newest saves were NOT checked`; }
         if (onPage) {
           // Feed the cached items through in chunks so UI fills even on cache hit
           for (let i = 0; i < api.buffer.length; i += 200) onPage(api.buffer.slice(i, i + 200));
@@ -500,7 +521,7 @@
         // Boundary repeats from the shift are thrown away by the seen-set.
         logStep(`unfinished index (${api.buffer.length} saved) - walking the top for new saves…`);
         try { await apiTopUp(onProgress); }
-        catch (e) { if (api.aborted) throw e; api.topUpNote = `top-up failed (${e.message}) - new saves on top may be missing`; }
+        catch (e) { if (api.aborted || e.throttled) throw e; api.topUpNote = `top-up failed (${e.message}) - new saves on top may be missing`; }
         api.buffer.forEach((it) => { if (it.k) api.seen.add(it.k); });
         if (onPage && api.head.length) onPage(api.head);
         if (api.topUpNote) { logStep(`⚠ ${api.topUpNote}`); onProgress && onProgress(`⚠ ${api.topUpNote}`); }
@@ -691,7 +712,7 @@
       setStatus(`API [${scopeTxt}]: page ${api.pages} - ${collected.size} matching links ${rate}… Export works now.`);
     };
     try {
-      logStep(`── run: ${runMode} · ${scopeTxt} · API · ${api.buffer.length} in cache · ${API_DELAY_MS}ms between calls ──`);
+      logStep(`── run: ${runMode} · ${scopeTxt} · API · ${api.buffer.length} in cache · 2-4.5 s between pages ──`);
       setStatus((cacheFresh && api.buffer.length)
         ? `API: index already loaded (${api.buffer.length} saved) - checking for new…`
         : 'API: reading cache…');
@@ -761,7 +782,10 @@
       }
     } catch (e) {
       if (String(e && e.message) === 'aborted') { logStep(`Stopped - ${collected.size} links kept. Export below.`); return; }
-      logStep(`API failed (${e.message}) - ${collected.size} links kept, try Scroll.`);
+      onPage(api.buffer); // everything indexed so far can still be exported
+      logStep(e && e.throttled
+        ? `Stopped: Instagram asked us to slow down. ${collected.size} links kept. Wait an hour, then press the same button to continue.`
+        : `API failed (${e.message}) - ${collected.size} links kept, try Scroll.`);
     } finally {
       setRunning(false);
       refreshCacheStats();
@@ -818,7 +842,7 @@
       logStep(`✓ New-scan done - +${newSet.size} new [${scopeTxt}], ${collected.size} total (${tail}, baseline: ${src}). Export new, or Export everything.`);
     } catch (e) {
       if (String(e && e.message) === 'aborted') { logStep(`Stopped - ${newSet.size} new kept. Export below.`); return; }
-      logStep(`New-scan failed (${e.message}).`);
+      logStep(`New-scan failed (${e.message}).${e.throttled ? ' Wait an hour, then try again.' : ''}`);
     } finally {
       setRunning(false);
       refreshCacheStats();

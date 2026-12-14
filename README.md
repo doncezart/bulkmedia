@@ -85,9 +85,45 @@ Public posts are downloaded without your login. For the rest, BulkMedia can use 
 
 | Login setting | What it does |
 |---|---|
-| Fallback (default) | Tries without your login first, uses it only for posts that need it |
+| When needed (default) | Tries without your login first, uses it only for posts that need it |
 | Always | Uses it for every request |
 | Never | Ignores the file |
+
+## Can this get my account banned?
+
+It can. Automated access is against Instagram's terms, so there is always some risk,
+and nobody outside Instagram knows where the limits are. What you can control is how
+much is done with your account:
+
+| Step | Uses your account? |
+|---|---|
+| Scanning your saved posts | Always. Only you can see them |
+| Downloading public posts | No |
+| Downloading private or age-restricted posts | Yes, if you added a `cookies.txt` |
+
+BulkMedia keeps that part small:
+
+- The userscript pauses 2 to 4.5 seconds between pages, rests regularly, and stops when
+  Instagram says to slow down.
+- If Instagram blocks downloads without login, the run stops and asks you. It does not
+  quietly continue with your account.
+- At most 50 Instagram posts a day are downloaded with your login, at a slow pace. You
+  can change the number in **Settings → Login**. It is a cautious guess, not a known
+  safe limit.
+
+**Safest way to use it:** scan now and then, download at the *Balanced* or *Gentle* pace,
+and leave out the `cookies.txt`.
+
+### Does a VPN or proxy help?
+
+Only for downloads without login. It keeps them apart from the address you normally use
+Instagram from. It does nothing for requests with your login, because the login itself
+says who you are.
+
+A VPN needs no setup here. For a proxy, use **Settings → Network** or
+`--proxy socks5://host:port`. Requests with your login never go through it, and if it
+stops working the run stops instead of using your own address. Scanning happens in your
+browser, so the proxy does not apply there.
 
 ## When something fails
 
@@ -96,6 +132,7 @@ Public posts are downloaded without your login. For the rest, BulkMedia can use 
 | "Failed to parse JSON", or every post fails | `pip install -U -r requirements.txt`. Sites change often and yt-dlp follows. |
 | "Login required" on every post | Add a `cookies.txt` |
 | "Throttled" | BulkMedia waits 30 s, 1, 2 and 5 minutes, then stops. Wait an hour, choose a gentler pace, start again. It continues where it stopped. |
+| "Login limit is used up" | Posts that need your login wait for another day. Start again tomorrow, or change the limit in **Settings → Login**. |
 | YouTube fails or has only low quality | Install Deno, then check **Settings → Engine** |
 
 ## Command line
@@ -109,7 +146,7 @@ python ig_download.py --profile https://www.youtube.com/@channel my-folder
 ```
 
 Useful options: `--pace gentle`, `--named-folders`, `--retry-failed`, `--dry-run`,
-`--format mp3`, `--cookies cookies.txt`, `--filename-template "{author}_{shortcode}"`.
+`--format mp3`, `--cookies cookies.txt`, `--login-limit 50`, `--filename-template "{author}_{shortcode}"`.
 `python ig_download.py --help` lists all of them.
 
 ## More

@@ -7,7 +7,8 @@ Roughly in order. Open an issue to discuss one before starting on it.
 - **Docker image** for the command line
 - **Import saved posts inside the app**, without the userscript
 - **Original post date** as the file's date, so folders sort like Instagram
-- **File name tags for image posts** (they are always named by shortcode today)
+- **Your likes** as a source, next to saved posts
+- **Text export** of captions, for searching them or feeding them to other tools
 - **Scheduled runs** that fetch only new saves
 - **One copy on disk** for posts that are in several collections
 - **Thumbnail view** in the Library

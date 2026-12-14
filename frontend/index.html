@@ -6,8 +6,8 @@
 <meta name="color-scheme" content="dark">
 <title>BulkMedia</title>
 <link rel="icon" type="image/svg+xml" href="icon.svg">
-<link rel="stylesheet" href="tokens.css?v=3">
-<link rel="stylesheet" href="app.css?v=3">
+<link rel="stylesheet" href="tokens.css?v=4">
+<link rel="stylesheet" href="app.css?v=4">
 <!-- Bump ?v= on these assets after edits: WebView2 caches aggressively. -->
 </head>
 <body>
@@ -253,7 +253,7 @@
   </header>
   <nav class="sheet-nav" id="sheet-nav">
     <button data-sec="output">Output</button><button data-sec="format">Format</button><button data-sec="names">Names</button>
-    <button data-sec="login">Login</button><button data-sec="network">Pace</button><button data-sec="metadata">Metadata</button><button data-sec="engine">Engine</button>
+    <button data-sec="login">Login</button><button data-sec="network">Network</button><button data-sec="metadata">Metadata</button><button data-sec="engine">Engine</button>
   </nav>
   <div class="sheet-body" id="sheet-body">
 
@@ -318,6 +318,15 @@
         <button data-v="fallback" class="on">When needed</button><button data-v="always">Always</button><button data-v="never">Never</button>
       </div>
       <div class="hint" id="mode-hint"></div>
+      <label class="field-label" for="f-loginlimit">Daily limit for Instagram posts downloaded with your login</label>
+      <select id="f-loginlimit">
+        <option value="25">25 posts</option>
+        <option value="50">50 posts (default)</option>
+        <option value="100">100 posts</option>
+        <option value="250">250 posts</option>
+        <option value="0">No limit</option>
+      </select>
+      <div class="hint" id="login-usage"></div>
     </section>
 
     <section class="sec" id="sec-network">
@@ -330,6 +339,12 @@
         <button data-v="gentle"><b>Gentle</b><small>5–12 s</small></button>
       </div>
       <div class="hint" id="pace-hint"></div>
+      <label class="field-label" for="f-proxy">Proxy (optional)</label>
+      <div class="input-row">
+        <input type="text" id="f-proxy" placeholder="socks5://host:port" spellcheck="false" autocomplete="off">
+        <button class="btn btn-ghost" id="btn-proxy">Test</button>
+      </div>
+      <div class="hint" id="proxy-hint">Used only for requests without your login. If it stops working, the run stops instead of using your own address. It does not protect your account from a ban.</div>
     </section>
 
     <section class="sec" id="sec-metadata">
@@ -386,6 +401,6 @@
 </aside>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>
