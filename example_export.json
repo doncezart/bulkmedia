@@ -1,0 +1,30 @@
+{
+  "app": "bulkmedia-collector",
+  "exportedAt": "2026-10-16T23:51:59.669Z",
+  "flavor": "total",
+  "version": 2,
+  "platform": "mixed",
+  "totalLinks": 5,
+  "collections": {
+    "17800000000000001": [
+      "https://www.instagram.com/p/EXAMPLE0002/",
+      "https://www.instagram.com/p/EXAMPLE0001/"
+    ],
+    "17800000000000002": [
+      "https://www.instagram.com/reel/EXAMPLE0003/"
+    ],
+    "uncategorized": [
+      "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "https://www.tiktok.com/@user/video/7412345678901234567"
+    ]
+  },
+  "collection_names": {
+    "17800000000000001": "Japan 2026",
+    "17800000000000002": "Motorcycles"
+  },
+  "collection_meta": {
+    "17800000000000001": { "name": "Japan 2026", "platform": "instagram", "source_kind": "saved" },
+    "17800000000000002": { "name": "Motorcycles", "platform": "instagram", "source_kind": "saved" },
+    "uncategorized": { "name": "All Posts", "platform": "mixed", "source_kind": "profile" }
+  }
+}

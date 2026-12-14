@@ -1,7 +1,7 @@
-# One Instagram post URL per line.
-# Supports individual posts, reels, and carousel posts.
-# Lines starting with # are ignored.
+# One URL per line. Lines starting with # are ignored.
+# Supports Instagram posts / reels / carousels, plus YouTube and TikTok.
+# Used by Single mode when you are not feeding a collection export.
 
-https://www.instagram.com/p/ABC123example/
-https://www.instagram.com/p/DEF456example/
-https://www.instagram.com/reel/GHI789example/
+https://www.instagram.com/p/EXAMPLE0002/
+https://www.instagram.com/reel/EXAMPLE0003/
+https://www.youtube.com/watch?v=dQw4w9WgXcQ

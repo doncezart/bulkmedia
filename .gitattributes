@@ -1,0 +1,4 @@
+* text=auto
+*.user.js text eol=lf
+*.png binary
+*.ico binary

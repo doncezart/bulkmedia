@@ -35,7 +35,7 @@ def _expect_raises(exc, fn, *args, **kwargs):
 
 def _fake_once(result, calls):
     def fake(url, output_dir, cookies_file, dry_run,
-             filename_template="{shortcode}", file_index=0):
+             filename_template="{shortcode}", file_index=0, *args, **kwargs):
         calls.append(cookies_file)
         return dict(result)
     return fake
@@ -163,6 +163,62 @@ def test_resolve_output_dir_containment():
     _expect_raises(ValueError, ig.resolve_output_dir, base, "..")
 
 
+def test_classify_login_wall_messages():
+    # Current yt-dlp wording when Instagram blocks anonymous API access.
+    assert ig.classify_error(
+        "Instagram sent an empty media response. Check if this post is "
+        "accessible in your browser without being logged-in.") == "private_or_restricted"
+    # The older wording is ambiguous (mentions rate-limit first), so it takes
+    # the backoff path — still retried, never silently dropped.
+    assert ig.classify_error(
+        "Requested content is not available, rate-limit reached or login "
+        "required. Use --cookies-from-browser or --cookies") == "rate_limited"
+
+
+def _wall_result(url, output_dir, cookies_file, dry_run, filename_template="{shortcode}",
+                 file_index=0, cookies_mode="fallback", *args, **kwargs):
+    return {"url": url, "shortcode": ig.shortcode_from_url(url), "status": "failed",
+            "error_category": "private_or_restricted",
+            "error_detail": "login required", "used_cookies": False,
+            "cookie_fallback": False}
+
+
+def test_login_wall_warning_without_cookies():
+    d = tempfile.mkdtemp(prefix="igdl_wall_")
+    try:
+        urlf = os.path.join(d, "urls.txt")
+        with open(urlf, "w", encoding="utf-8") as f:
+            for sc in ("AAA", "BBB", "CCC"):
+                f.write(f"https://www.instagram.com/p/{sc}/\n")
+        events = []
+        with mock.patch.object(ig, "download_url", _wall_result):
+            ig.run_download(urlf, "coll", log_file=os.path.join(d, "c.json"),
+                            output_base=os.path.join(d, "out"),
+                            progress_cb=events.append)
+        walls = [e for e in events
+                 if e.get("type") == "warning" and "requiring login" in e.get("message", "")]
+        assert len(walls) == 1, "one early login-wall warning expected"
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_no_login_wall_warning_with_cookies():
+    d = tempfile.mkdtemp(prefix="igdl_wall2_")
+    try:
+        urlf = os.path.join(d, "urls.txt")
+        with open(urlf, "w", encoding="utf-8") as f:
+            for sc in ("AAA", "BBB", "CCC"):
+                f.write(f"https://www.instagram.com/p/{sc}/\n")
+        events = []
+        with mock.patch.object(ig, "download_url", _wall_result):
+            ig.run_download(urlf, "coll", log_file=os.path.join(d, "c.json"),
+                            output_base=os.path.join(d, "out"), cookies="c.txt",
+                            progress_cb=events.append)
+        assert not [e for e in events if "requiring login" in e.get("message", "")]
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # log loading / saving
 # ─────────────────────────────────────────────────────────────────────────
@@ -242,7 +298,7 @@ def test_run_download_uses_output_base_and_atomic_log():
         seen = {}
 
         def fake_dl(url, output_dir, cookies_file, dry_run, filename_template="{shortcode}",
-                    file_index=0, cookies_mode="fallback"):
+                    file_index=0, cookies_mode="fallback", *args, **kwargs):
             seen["dir"] = output_dir
             return {"url": url, "shortcode": "AAA", "status": "ok",
                     "used_cookies": True, "cookie_fallback": True, "author": "x"}

@@ -1,0 +1,44 @@
+/* BulkMedia tokens — quiet dark, one light action, coral only for attention. */
+:root {
+  color-scheme: dark;
+
+  /* surfaces: canvas -> raised -> nested -> hover */
+  --bg: #09090b;
+  --s1: #101012;
+  --s2: #16161a;
+  --s3: #1d1d22;
+  --s4: #26262c;
+
+  --line: #222227;
+  --line-2: #303037;
+
+  --tx: #ededf0;
+  --tx-2: #a3a2ab;
+  --tx-3: #6f6e78;
+
+  /* attention / failure (also focus) */
+  --accent: #ff686f;
+  --accent-soft: rgba(255, 104, 111, 0.12);
+  --accent-line: rgba(255, 104, 111, 0.38);
+
+  --ok: #3ccf82;
+  --ok-soft: rgba(60, 207, 130, 0.12);
+  --warn: #e0aa45;
+  --warn-soft: rgba(224, 170, 69, 0.12);
+
+  /* the one primary action per screen */
+  --action: #ededf0;
+  --action-hover: #ffffff;
+  --action-tx: #0a0a0c;
+
+  --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", "JetBrains Mono", ui-monospace, Consolas, monospace;
+
+  --r-lg: 14px;
+  --r-md: 10px;
+  --r-sm: 7px;
+  --r-xs: 5px;
+
+  --shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.4);
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}

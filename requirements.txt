@@ -1,4 +1,11 @@
-# Keep yt-dlp up to date: Instagram changes its private API often. If you see
-# "Failed to parse JSON", first run:  pip install -U yt-dlp
-yt-dlp
+# If downloads start failing, update first:  pip install -U -r requirements.txt
+
+# The downloader. [default] adds what YouTube needs; that also requires Deno or
+# Node 22+ on the computer.
+yt-dlp[default]>=2026.12.6
+# Lets yt-dlp look like a normal browser, which Instagram expects.
+curl_cffi
+# Instagram image posts.
 instaloader
+# The desktop window. Not needed for the command line.
+pywebview

@@ -1,225 +1,126 @@
-# igdl
+# BulkMedia
 
-![igdl screenshot](https://i.imgur.com/zeTc3GH.png)
+Download everything you saved on Instagram, sorted into the folders you already made.
+Also takes plain link lists and YouTube channels, YouTube playlists or TikTok users.
 
-A desktop tool for batch-downloading Instagram posts - videos, reels, image posts, and carousels - from a plain list of URLs. Comes with a CLI, a tkinter GUI, and an HTML log viewer.
+![BulkMedia with a collection export loaded](docs/images/app.png)
 
----
+It has two parts:
 
-## Files
+1. **The userscript** runs on instagram.com in your own browser and exports the
+   links of your saved collections to a JSON file.
+2. **The app** reads that file and downloads the posts, one folder per collection.
 
-| File | Purpose |
-|---|---|
-| `ig_download.py` | Core download engine. Works standalone as a CLI. |
-| `ig_gui.py` | Desktop GUI (tkinter). No extra dependencies. |
-| `ig_dashboard.html` | Standalone HTML log viewer. Open directly in a browser. |
-| `example.txt` | Example URL file format. |
-| `requirements.txt` | Python dependencies (`yt-dlp`, `instaloader`). |
-| `requirements-dev.txt` | Test dependencies (`pytest`). |
-| `tests/` | Pytest suite for the core logic (no network needed). |
-| `.gitignore` | Keeps cookies, sessions, logs and downloads out of git. |
-| `LICENSE` | MIT license. |
+BulkMedia replaces [IGbulkDL](https://github.com/doncezart/IGbulkDL) and
+[IGbulkCollector](https://github.com/doncezart/IGbulkCollector).
 
----
+> [!WARNING]
+> Automated access is against Instagram's terms. Accounts can be slowed down, logged
+> out or restricted, and that risk is yours. Keep the pace on *Balanced* or *Gentle*,
+> and only download what you are allowed to keep. This project is not affiliated with
+> Instagram, YouTube or TikTok.
 
-## Requirements
+## Install the app
 
-- **Python 3.10+** (required by current `yt-dlp`; `instaloader` needs 3.9+)
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp)
-- [instaloader](https://github.com/instaloader/instaloader)
-- [ffmpeg](https://ffmpeg.org/download.html) on your `PATH` — yt-dlp needs it to merge best video + audio. Without it, video/reel downloads may be single-stream or fail; the tool warns at startup.
+You need [Python 3.10 or newer](https://www.python.org/downloads/).
 
 ```
+git clone https://github.com/doncezart/bulkmedia.git
+cd bulkmedia
 pip install -r requirements.txt
+python app.py
 ```
 
-For development and tests: `pip install -r requirements-dev.txt`
+Two more tools make a difference. **Settings → Engine** shows whether they are found.
 
-### Authentication
+| Tool | Why | Get it |
+|---|---|---|
+| ffmpeg | Best video quality, MP3, cover art | Windows: **Settings → Engine → Download ffmpeg**. Otherwise your package manager. |
+| Deno or Node 22+ | YouTube needs a JavaScript runtime | [deno.com](https://deno.com) |
 
-The tool downloads **without cookies by default**. A `cookies.txt` is used only as a **fallback**: if a post cannot be downloaded because it is **age-restricted** or **private / login-gated**, that URL is retried once with your cookies. Public content never sends cookies.
+BulkMedia is developed on Windows. The command line should also work on macOS and
+Linux; reports are welcome.
 
-`--cookies-mode` (or the **Cookies mode** dropdown in the GUI) controls this:
+## Install the userscript
 
-| Mode | Behaviour |
+1. Install [Tampermonkey](https://www.tampermonkey.net/) in your browser.
+2. Open **[ig-bulk-collector.user.js](https://raw.githubusercontent.com/doncezart/bulkmedia/main/userscript/ig-bulk-collector.user.js)**
+   and press **Install**.
+
+In Chrome, Edge, Vivaldi and other Chromium browsers, Tampermonkey also needs
+permission to run userscripts. It shows you how if that is missing.
+
+**Updates are automatic.** Tampermonkey checks the same address from time to time. To
+check now, open Tampermonkey's menu and choose *Check for userscript updates*.
+
+Coming from IG Bulk Collector? Installing this replaces it and keeps your index.
+
+## Use it
+
+<img src="docs/images/userscript.png" alt="The userscript panel" width="260" align="right">
+
+1. Open your **Saved** page on instagram.com and expand the panel at the top right.
+2. Press **Start Scan**. It reads your saved posts through the same requests the
+   page makes. You can stop at any time and continue later.
+3. Press **Download JSON**.
+4. Drop that file on BulkMedia, pick collections, press **Download**.
+
+Next time, **Scan New** finds only what you saved since. The app skips everything it
+already has, so loading a full export again is fine too.
+
+The panel also works on profiles, Explore and Reels. There it scrolls the page and
+collects the links it passes.
+
+Posts you moved between collections or unsaved are only noticed by a full rescan:
+**Clear**, then **Start Scan**.
+
+<br clear="right">
+
+## Private and age-restricted posts
+
+Public posts are downloaded without your login. For the rest, BulkMedia can use a
+`cookies.txt` file: see [docs/cookies.md](docs/cookies.md).
+
+**That file is your login. Never share it, upload it or attach it to an issue.**
+
+| Login setting | What it does |
 |---|---|
-| `fallback` (default) | Try without cookies; retry with cookies only for age/private restricted posts |
-| `always` | Send cookies on every request (e.g. to reduce rate-limiting on huge batches) |
-| `never` | Ignore the cookies file entirely |
+| Fallback (default) | Tries without your login first, uses it only for posts that need it |
+| Always | Uses it for every request |
+| Never | Ignores the file |
 
-Cookies work for both downloaders: **yt-dlp** (videos, reels, carousels) and **instaloader** (image posts).
+## When something fails
 
-To supply cookies, export a `cookies.txt` (Netscape format) using a browser extension such as [Get cookies.txt LOCALLY](https://chrome.google.com/webstore/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc), then pass it with `--cookies`.
-
-> Treat `cookies.txt` as a password — anyone who has it can access your account. Never commit or share it. Every download result is tagged `used_cookies` / `cookie_fallback` in the JSON log so you can see exactly when they were used.
-
----
-
-## Usage
-
-### GUI
-
-```
-python ig_gui.py
-```
-
-Fill in the URL file, collection name, an optional cookies file, the **output folder** and the **cookies mode**, then click **Start**. Downloads that authenticated with cookies are marked with a 🔑 in the log and in the Log Viewer tab.
-
-For discoverability, the **Help** menu (and the ❔ Help button) opens an About/Features overview, while the 📊 **Dashboard** and 📂 **Output folder** buttons open the HTML dashboard and the downloads folder. The Log Viewer tab adds a **Cookies 🔑** stat, a **cookies only** filter, and a right-click **Copy error** action.
-
-### CLI
-
-```
-python ig_download.py <url-file> <collection-name> [options]
-```
-
-```
-positional arguments:
-  url_file              Path to a .txt file with one Instagram URL per line
-  collection            Name for this collection (used as the log file name)
-
-options:
-  --cookies FILE        Path to a cookies.txt file
-  --cookies-mode MODE   fallback (default) | always | never
-  --output-dir DIR      Base folder for downloads (default: downloads)
-  --log FILE            Override the log file path (default: <collection>.json)
-  --filename-template T Filename template for saved files (default: {shortcode})
-  --retry-failed        Re-attempt URLs previously logged as failed
-  --dry-run             Extract metadata only, do not download
-```
-
-**Example:**
-
-```
-python ig_download.py my-saves.txt design --cookies cookies.txt
-```
-
----
-
-## Features
-
-- **Videos and reels** - downloaded via yt-dlp (best quality, merged to mp4)
-- **Image posts** - downloaded via instaloader
-- **Carousels** - yt-dlp handles mixed video/image carousels; falls back to instaloader for image-only carousels
-- **Skip duplicates** - already-downloaded posts are skipped automatically (by log and by disk check)
-- **Throttle protection** - explicit rate limits *and* the "Failed to parse JSON" response (Instagram serving HTML where JSON is expected) are backed off exponentially and retried; the run only aborts after several consecutive failures, saving progress first
-- **Retry failed** - re-run with `--retry-failed` to retry anything that previously failed
-- **Custom filename templates** - control how files are named using variables like `{shortcode}`, `{author}`, `{date}`, `{upload_date}`, `{index}`
-- **Custom output folder** - download into any base folder with `--output-dir` (the GUI has an **Output folder** field); each collection is created as a subfolder inside it
-- **Cookie fallback** - cookies are kept out of the way until a post is age-restricted or private, then used automatically on retry
-- **Crash-safe logs** - writes are atomic (temp file + rename), and a corrupt log is moved aside to `*.corrupt-<timestamp>` instead of being overwritten
-- **Input validation** - collection names and filename templates are checked so they can never write outside the output folder
-- **Live progress** - real-time output in both the terminal and the GUI; 🔑 marks downloads that used cookies
-- **JSON log** - every download is logged with status, author, media type, file path, error detail, and whether cookies were used
-
----
-
-## Filename templates
-
-The `--filename-template` option (or the template field in the GUI) controls the output filename. Available variables:
-
-| Variable | Description |
+| You see | Do this |
 |---|---|
-| `{shortcode}` | Instagram post shortcode (default) |
-| `{author}` | Uploader username |
-| `{title}` | Post title as reported by yt-dlp |
-| `{upload_date}` | Original upload date (`YYYYMMDD`) |
-| `{date}` | Today's date (`YYYY-MM-DD`) |
-| `{index}` | Sequential position in the current run |
-| `{index:04d}` | Zero-padded index (width 4) |
+| "Failed to parse JSON", or every post fails | `pip install -U -r requirements.txt`. Sites change often and yt-dlp follows. |
+| "Login required" on every post | Add a `cookies.txt` |
+| "Throttled" | BulkMedia waits 30 s, 1, 2 and 5 minutes, then stops. Wait an hour, choose a gentler pace, start again. It continues where it stopped. |
+| YouTube fails or has only low quality | Install Deno, then check **Settings → Engine** |
 
-Examples:
+## Command line
 
 ```
-{shortcode}                          →  DYFgyOEuIRN.mp4
-{author}_{shortcode}                 →  natgeo_DYFgyOEuIRN.mp4
-{date}_{index:04d}_{shortcode}       →  2026-05-18_0001_DYFgyOEuIRN.mp4
+python ig_download.py export.json                        # every collection
+python ig_download.py export.json --collections 123,456  # some of them
+python ig_download.py links.txt my-folder                # a plain list
+python ig_download.py export.json my-folder --new-posts  # only what is not logged yet
+python ig_download.py --profile https://www.youtube.com/@channel my-folder
 ```
 
----
+Useful options: `--pace gentle`, `--named-folders`, `--retry-failed`, `--dry-run`,
+`--format mp3`, `--cookies cookies.txt`, `--filename-template "{author}_{shortcode}"`.
+`python ig_download.py --help` lists all of them.
 
-## Tests
+## More
 
-The core logic has a small pytest suite (no network required):
+- [docs/formats.md](docs/formats.md): the export file, logs, and the details file with creators and captions
+- [ROADMAP.md](ROADMAP.md): what is planned
+- [CONTRIBUTING.md](CONTRIBUTING.md): running the tests, releasing the userscript
+- [SECURITY.md](SECURITY.md): reporting a vulnerability
 
-```
-python -m pytest tests -q
-```
-
-It also runs with plain Python:
-
-```
-python tests/test_ig_download.py
-```
-
-Covered: error classification, the cookie-fallback policy, Instagram URL/shortcode parsing, path-traversal validation, and atomic/corruption-safe log handling.
-
----
-
-## Log viewer (dashboard)
-
-Open `ig_dashboard.html` directly in a browser. Click **Load JSON** (or drag and drop) to load one or more log files. The dashboard shows download stats — including **Cookies used**, **Cookie fallback** and **JSON throttle** counters — a filterable/sortable table, and a video preview modal. Rows that authenticated with cookies show a 🔑 next to their status.
-
-> **Note:** opening the page directly (`file://`) blocks automatic loading of `ig_logs_manifest.json`, because browsers disallow `fetch` on `file://`. Drag-and-drop and **Load JSON** still work. To auto-load the manifest, serve the folder, e.g. `python -m http.server`, then open `http://localhost:8000/ig_dashboard.html`.
-
-The log files are plain JSON (`<collection>.json`) written by `ig_download.py` to the same directory as the script. Multiple log files can be loaded and merged at once.
-
----
-
-## Extensions
-
-### IG Link Collector (Tampermonkey userscript)
-
-A companion browser extension that scrolls through your Instagram saved collection and exports all post URLs as a plain text file - ready to feed directly into igdl.
-
-**Install:** [IG Link Collector](https://github.com/doncezart/IGbulkCollector)
-
-Requires [Tampermonkey](https://www.tampermonkey.net/). Once installed, navigate to your saved posts on Instagram. A small control panel appears in the corner. Hit **Start** and let it scroll; when done, click **Export** to download the URL list.
-
----
-
-## Notes
-
-- Downloads go to a `downloads/` folder next to the script by default; use `--output-dir` (or the GUI **Output folder** field) to change the base folder.
-- Instagram restricts access for non-authenticated requests. Cookies are only needed for age-restricted or private posts; for very large batches you can opt into `--cookies-mode always`.
-- This tool is for personal archival use. Respect Instagram's terms of service and the rights of content creators.
-
----
-
-## Troubleshooting
-
-### "Failed to parse JSON (caused by JSONDecodeError(...))"
-
-**Root cause.** Instagram sometimes answers one of its JSON endpoints with an HTML login / consent / challenge page while still returning HTTP 200. yt-dlp's `InfoExtractor._parse_json()` (in `yt_dlp/extractor/common.py`) then runs `json.loads()` over that HTML and raises:
-
-```
-Failed to parse JSON (caused by JSONDecodeError("Expecting value in '': line 1 column 1 (char 0)"))
-```
-
-It is normally a temporary throttle after a large batch, **not** a broken post.
-
-**What this tool does.** It classifies that message as a transient throttle (`parse_error`) and reuses the same exponential backoff as an explicit rate limit (30s → 60s → 120s → 300s), retrying the URL. After several consecutive failures it pauses, saves progress and aborts, so you can resume later with `--retry-failed`.
-
-**What you should do.**
-
-1. **Update yt-dlp** — Instagram changes its private API constantly and the extractor is fixed often: `pip install -U yt-dlp`.
-2. Wait a while, then re-run. If the content is genuinely login-gated, retry with `--cookies-mode always`.
-
-> Do **not** blindly copy the "fork fix" from issue #2. It does not fix the JSON parse — it simply relabels the error and re-downloads through instaloader. That fork also committed the reporter's `cookies.txt`, saved-post list and `__pycache__`. This repo now ships a `.gitignore` for exactly that reason.
-
----
-
-## Forks and AI-assisted development
-
-**Read this before you (or an AI assistant) commit anything.**
-
-- `.gitignore` is not optional. It keeps `cookies.txt`, `*.session`, `Saved Posts/`, `downloads/`, generated `*.json` logs and `__pycache__/` out of git.
-- A `cookies.txt` is equivalent to your Instagram password. Never commit it, paste it into a chat, attach it to an issue, or share it. If you ever do, revoke the session inside Instagram immediately and rotate the cookie.
-- If you use an AI coding assistant on a fork, tell it explicitly: **do not stage, commit, print or upload any file matching the `.gitignore` patterns, and never echo the contents of `cookies.txt`.**
-- Before opening a pull request, run `git status` and `git diff --staged` and confirm no cookies, URL lists or logs are included.
-
----
-
-## License
-
-[MIT](LICENSE) © 2026 Don Cezar.
+[MIT](LICENSE) © 2026 Don Cezar. Built on
+[yt-dlp](https://github.com/yt-dlp/yt-dlp),
+[instaloader](https://github.com/instaloader/instaloader),
+[curl_cffi](https://github.com/lexiforest/curl_cffi) and
+[pywebview](https://pywebview.flowrl.com/).

@@ -1,0 +1,13 @@
+name: Idea
+description: Something BulkMedia should do
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: The [roadmap](https://github.com/doncezart/bulkmedia/blob/main/ROADMAP.md) lists what is already planned.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true

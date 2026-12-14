@@ -1,0 +1,41 @@
+name: Something doesn't work
+description: A download fails, the app misbehaves, the userscript misses posts
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never attach a `cookies.txt`.** It is your login. Please also remove account names and private links.
+
+        If many downloads fail, first run `pip install -U -r requirements.txt` and try again.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options: [App, Command line, Userscript]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Error text
+      description: From the Activity log, the terminal or the userscript's log box
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: "Windows/macOS/Linux, Python, yt-dlp (Settings → Engine), userscript version and browser"
+    validations:
+      required: true
+  - type: dropdown
+    id: login
+    attributes:
+      label: Were you using a cookies.txt?
+      options: ["No", "Yes", "Does not apply"]
