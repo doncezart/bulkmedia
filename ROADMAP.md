@@ -9,4 +9,3 @@ Roughly in order. Open an issue to discuss one before starting on it.
 - **Text export** of captions, for searching them or feeding them to other tools
 - **Scheduled runs** that fetch only new saves
 - **One copy on disk** for posts that are in several collections
-- **Thumbnail view** in the Library

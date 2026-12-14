@@ -1,44 +1,29 @@
-/* BulkMedia tokens — quiet dark, one light action, coral only for attention. */
+/* BulkMedia tokens: neutral dark, coral for the one main action, amber for attention. */
 :root {
   color-scheme: dark;
 
-  /* surfaces: canvas -> raised -> nested -> hover */
-  --bg: #09090b;
-  --s1: #101012;
-  --s2: #16161a;
-  --s3: #1d1d22;
-  --s4: #26262c;
+  --bg: #161617;
+  --panel: #1d1d1f;
+  --raise: #29292c;
+  --raise-h: #343438;
+  --field: #121213;      /* anything you can type in or choose from */
 
-  --line: #222227;
-  --line-2: #303037;
+  --line: #303033;       /* separates things */
+  --edge: #4a4a4f;       /* outlines things you can press */
 
-  --tx: #ededf0;
-  --tx-2: #a3a2ab;
-  --tx-3: #6f6e78;
+  --tx: #f2f1ef;
+  --tx2: #b9b7b3;
+  --tx3: #95938f;
+  --ink: #161617;        /* text on a light control */
 
-  /* attention / failure (also focus) */
-  --accent: #ff686f;
-  --accent-soft: rgba(255, 104, 111, 0.12);
-  --accent-line: rgba(255, 104, 111, 0.38);
+  --brand: #ff6a5e;
+  --brand-h: #ff8177;
+  --brand-tx: #2a0805;
+  --ok: #58c48a;
+  --warn: #e9b44c;
+  --warn-bg: #2a2419;
 
-  --ok: #3ccf82;
-  --ok-soft: rgba(60, 207, 130, 0.12);
-  --warn: #e0aa45;
-  --warn-soft: rgba(224, 170, 69, 0.12);
-
-  /* the one primary action per screen */
-  --action: #ededf0;
-  --action-hover: #ffffff;
-  --action-tx: #0a0a0c;
-
-  --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --mono: "Cascadia Mono", "JetBrains Mono", ui-monospace, Consolas, monospace;
-
-  --r-lg: 14px;
-  --r-md: 10px;
-  --r-sm: 7px;
-  --r-xs: 5px;
-
-  --shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.4);
-  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --head: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
 }

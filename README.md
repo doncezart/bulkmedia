@@ -3,7 +3,7 @@
 Download everything you saved on Instagram, sorted into the folders you already made.
 Also takes plain link lists and YouTube channels, YouTube playlists or TikTok users.
 
-![BulkMedia with a collection export loaded](docs/images/app.png)
+![Choosing what to download: seven collections, with the folder, format, login and speed next to them](docs/images/app.png)
 
 It has two parts:
 
@@ -16,7 +16,7 @@ BulkMedia replaces [IGbulkDL](https://github.com/doncezart/IGbulkDL) and
 
 > [!WARNING]
 > Automated access is against Instagram's terms. Accounts can be slowed down, logged
-> out or restricted, and that risk is yours. Keep the pace on *Balanced* or *Gentle*,
+> out or restricted, and that risk is yours. Keep the speed on *Balanced* or *Gentle*,
 > and only download what you are allowed to keep. This project is not affiliated with
 > Instagram, YouTube or TikTok.
 
@@ -54,12 +54,12 @@ python app.py
 
 ### Two optional tools
 
-**Settings → Engine** shows whether they are found, and installs them on Windows.
+**Settings → Updates and tools** shows whether they are found, and installs them on Windows.
 
 | Tool | Why | Get it |
 |---|---|---|
-| ffmpeg | Best video quality, MP3, cover art | Windows: **Download ffmpeg**. Otherwise your package manager. |
-| Deno or Node 22+ | YouTube needs a JavaScript runtime | Windows: **Download Deno**. Otherwise [deno.com](https://deno.com). |
+| ffmpeg | Best video quality, MP3, cover art | Windows: **Install ffmpeg**. Otherwise your package manager. |
+| Deno or Node 22+ | YouTube needs a JavaScript runtime | Windows: **Install Deno**. Otherwise [deno.com](https://deno.com). |
 
 BulkMedia is developed on Windows. The command line should also work on macOS and
 Linux; reports are welcome.
@@ -86,10 +86,16 @@ Coming from IG Bulk Collector? Installing this replaces it and keeps your index.
 2. Press **Start Scan**. It reads your saved posts through the same requests the
    page makes. You can stop at any time and continue later.
 3. Press **Download JSON**.
-4. Drop that file on BulkMedia, pick collections, press **Download**.
+4. Drop that file on BulkMedia. It shows how many posts are new in each collection.
+   Check the folder, format, login and speed on the right, then press **Download**.
 
 Next time, **Scan New** finds only what you saved since. The app skips everything it
 already has, so loading a full export again is fine too.
+
+The **Library** shows everything you have saved, with search and filters. Posts that could
+not be saved are under **Failed**, grouped by reason, with a button to try them again.
+
+![The Library with a saved post open](docs/images/library.png)
 
 The panel also works on profiles, Explore and Reels. There it scrolls the page and
 collects the links it passes.
@@ -106,11 +112,15 @@ Public posts are downloaded without your login. For the rest, BulkMedia can use 
 
 **That file is your login. Never share it, upload it or attach it to an issue.**
 
-| Login setting | What it does |
+| Use my login | What it does |
 |---|---|
-| When needed (default) | Tries without your login first, uses it only for posts that need it |
+| Only if needed (default) | Tries without your login first, uses it only for posts that need it |
 | Always | Uses it for every request |
-| Never | Ignores the file |
+| Never | Skips posts that need it |
+
+You can change this next to the Download button at any time. If private posts are skipped
+while a download runs, you can allow your login for just those posts. They are then tried
+again at the end.
 
 ## Can this get my account banned?
 
@@ -134,7 +144,7 @@ BulkMedia keeps that part small:
   can change the number in **Settings → Login**. It is a cautious guess, not a known
   safe limit.
 
-**Safest way to use it:** scan now and then, download at the *Balanced* or *Gentle* pace,
+**Safest way to use it:** scan now and then, download at the *Balanced* or *Gentle* speed,
 and leave out the `cookies.txt`.
 
 ### Does a VPN or proxy help?
@@ -143,7 +153,7 @@ Only for downloads without login. It keeps them apart from the address you norma
 Instagram from. It does nothing for requests with your login, because the login itself
 says who you are.
 
-A VPN needs no setup here. For a proxy, use **Settings → Network** or
+A VPN needs no setup here. For a proxy, use **Settings → Speed and network** or
 `--proxy socks5://host:port`. Requests with your login never go through it, and if it
 stops working the run stops instead of using your own address. Scanning happens in your
 browser, so the proxy does not apply there.
@@ -152,11 +162,11 @@ browser, so the proxy does not apply there.
 
 | You see | Do this |
 |---|---|
-| "Failed to parse JSON", or every post fails | **Settings → Engine → Update yt-dlp**, or with Python `pip install -U -r requirements.txt`. Sites change often and yt-dlp follows. |
-| "Login required" on every post | Add a `cookies.txt` |
-| "Throttled" | BulkMedia waits 30 s, 1, 2 and 5 minutes, then stops. Wait an hour, choose a gentler pace, start again. It continues where it stopped. |
-| "Login limit is used up" | Posts that need your login wait for another day. Start again tomorrow, or change the limit in **Settings → Login**. |
-| YouTube fails or has only low quality | Install Deno in **Settings → Engine** |
+| "Failed to parse JSON", or every post fails | **Settings → Updates and tools → Check for update**, or with Python `pip install -U -r requirements.txt`. Sites change often and yt-dlp follows. |
+| Private posts are skipped | Add a `cookies.txt` in **Settings → Login** |
+| "The site asked us to slow down" | BulkMedia waits 30 s, 1, 2 and 5 minutes, then stops. Wait an hour, choose a slower speed, start again. It continues where it stopped. |
+| "Today's limit … is reached" | Posts that need your login wait for another day. Start again tomorrow, or change the limit in **Settings → Login**. |
+| YouTube fails or has only low quality | Install Deno in **Settings → Updates and tools** |
 
 ## Command line
 

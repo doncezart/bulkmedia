@@ -1,60 +1,56 @@
-# BulkMedia — Interface Design
+# Interface design
 
-Quiet dark UI: near-black surfaces separated by small brightness steps and 1px
-borders, one light primary action per screen, coral only for attention and
-failure, green only for success.
+A dark, quiet interface where the saved posts are the colour. Coral marks the one main
+action, amber means "look at this", green means done.
 
 ## Principles
 
-- **One question per screen.** The empty state asks for a file; the loaded state
-  shows what will be downloaded and one button that says exactly what happens
-  ("Download 2,280 links").
-- **Summarise settings, don't show them.** The Run card shows five lines (Save to,
-  Format, File names, Login, Pace). Each opens the settings drawer at its
-  section. Everything else lives in the drawer and persists in `localStorage`.
-- **Infer the mode.** Export → one folder per collection; link list or profile →
-  one folder; earlier log → only links not logged yet. No mode dropdown.
-- **The screen you set up on is the screen you watch.** While running, the
-  collection list shows per-collection progress and the Run card becomes the
-  progress panel (counter, saved / failed / skipped, ETA, Stop).
-- **Plain sentences for problems.** Throttling, login walls and missing tools
-  appear as one-line banners with a link to the setting that fixes them.
+- **Everything you can change looks changeable.** Buttons, menus and fields have a visible
+  outline. Plain text is never clickable unless it is underlined.
+- **The choices that matter are on the screen where you start.** Folder, format, login, speed
+  and file names sit next to the Download button, each with one sentence about what the
+  selected option does. The rest is in Settings.
+- **Real numbers.** The headline, every row and the button say how many posts are new, read
+  from the logs (`source_progress` in `ig_download.py`).
+- **Say what happened and offer the fix.** Skipped private posts come with "Allow it for
+  private posts", failed posts are grouped by what can be done about them.
+- **Nothing about the account changes silently.** A login setting only changes when the user
+  presses something that says so.
+- **Plain words.** Login file, speed, folder. Not cookies mode, pace or output base.
 
-## Tokens (`frontend/tokens.css`)
+## Screens
 
-| Group | Tokens |
+| Screen | What is on it |
 |---|---|
-| Surfaces | `--bg #09090b`, `--s1 #101012`, `--s2 #16161a`, `--s3 #1d1d22`, `--s4 #26262c` |
-| Lines | `--line #222227`, `--line-2 #303037` |
-| Text | `--tx #ededf0`, `--tx-2 #a3a2ab`, `--tx-3 #6f6e78` |
-| Attention | `--accent #ff686f` (+ `-soft`, `-line`) |
-| Status | `--ok #3ccf82`, `--warn #e0aa45` |
-| Action | `--action #ededf0`, `--action-tx #0a0a0c` |
-| Shape | 14 / 10 / 7 / 5 px radii |
+| Download, nothing loaded | Drop area, *Choose file*, *Paste links*, and the three steps for a first use |
+| Download, ready | Collections with covers and counts; the settings panel and Download button on the right |
+| Download, running | Posts saved so far, one progress bar segment per collection, what is being skipped, the pictures as they arrive. *Show log* has the details |
+| Library | Collections on the left, pictures in the middle, details of the selected post on the right |
+| Library, Failed | Groups by reason, each with a count, an explanation and a button |
+| Settings | One page with sections, a search box, and *Use the default* next to everything that was changed |
 
-## Layout
+Covers are the downloaded files themselves. They load when they scroll into view, and videos
+are unloaded again when they leave it.
 
-- **Rail (76px):** Download, Library; at the bottom an engine-health dot
-  (green / amber / red) and Settings.
-- **Download:** centred drop target (Choose file / Paste links) → source line,
-  collection list, Run card (sticky, right) → live progress in place.
-  Collapsible Activity log under the list.
-- **Library:** search (`/`), Saved / Failed tabs with counts, collection / type /
-  site filters, Collabs and Used-cookies chips, slim table, preview drawer.
-- **Settings drawer (420px):** Output, Format, File names, Login, Pace, Metadata,
-  Engine, with a section nav that tracks scroll. Changes save instantly.
+## Colours and type
 
-Below 900px the Run card stacks under the list; below 1040px the Library hides
-the Collection column, below 900px the date.
+Tokens are in `frontend/tokens.css`. The font is Segoe UI Variable, with sizes 26 (headline),
+20 (section), 14 (text) and 13 (explanations). The selected option in a group is a light fill
+with dark text, so it does not depend on colour.
+
+The window works from 960 × 640.
 
 ## Shortcuts
 
-`Ctrl+1` Download · `Ctrl+2` Library · `Ctrl+,` Settings · `/` search ·
-`Esc` close drawer · `↑↓` / `J K` move through Library rows · `Enter` preview ·
-`Ctrl+Enter` confirm pasted links.
+`Ctrl+1` Download, `Ctrl+2` Library, `Ctrl+,` Settings, `/` search, `Esc` close the details,
+arrow keys or `J` `K` move through the Library, `Ctrl+Enter` confirm pasted links.
 
 ## Files
 
-- `frontend/tokens.css`, `frontend/app.css`, `frontend/index.html`,
-  `frontend/app.js` (bump the `?v=` suffix in `index.html` after edits: WebView2
-  caches aggressively).
+`frontend/index.html`, `app.css`, `tokens.css` and `app.js`, without a build step. Settings are
+described once in `SECTIONS` and `OPT` in `app.js`, and both the Download panel and the
+Settings page are drawn from them. Raise the `?v=` numbers in `index.html` after changing a
+file, because WebView2 keeps old copies.
+
+Opened in a browser instead of the app, the page works without the engine: files can be read
+and a download is simulated.

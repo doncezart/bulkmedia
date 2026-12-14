@@ -78,6 +78,21 @@ def _emit_threadsafe(ev: dict):
         _EVENTS.append(ev)
 
 
+def _folders_used(collections, names=None):
+    """{collection: folder} where its earlier posts went, so a retry adds to them."""
+    folders = dict(names) if isinstance(names, dict) else {}
+    for cid in collections:
+        try:
+            items = ig_download.load_log(
+                ig_download.default_log_path(str(_data_dir()), cid))["items"]
+        except (ig_download.LogCorruptedError, OSError):
+            continue
+        paths = [i["saved_path"] for i in items if i.get("saved_path")]
+        if paths:
+            folders[cid] = os.path.basename(os.path.dirname(paths[-1]))
+    return folders
+
+
 def _main_window():
     return _WINDOWS[0] if _WINDOWS else None
 
@@ -152,8 +167,14 @@ class Api:
 
         def _run():
             try:
-                if mode == "multi":
+                if mode in ("multi", "retry"):
                     export = opts.get("export_file") or opts.get("url_file")
+                    retry = bool(opts.get("retry_failed"))
+                    names = folder_names
+                    if mode == "retry":  # chosen posts from the logs
+                        export = {"collections": opts.get("posts") or {},
+                                  "collection_names": opts.get("collection_names") or {}}
+                        retry, names = True, _folders_used(export["collections"], names)
                     only = opts.get("collections") or None
                     if only is not None:
                         only = [str(c).strip() for c in only if str(c).strip()]
@@ -164,7 +185,7 @@ class Api:
                         cookies=opts.get("cookies") or None,
                         cookies_mode=opts.get("cookies_mode") or "fallback",
                         output_base=base,
-                        retry_failed=bool(opts.get("retry_failed")),
+                        retry_failed=retry,
                         dry_run=bool(opts.get("dry_run")),
                         filename_template=opts.get("filename_template") or "{shortcode}",
                         progress_cb=_emit_threadsafe,
@@ -176,7 +197,7 @@ class Api:
                         pace=pace,
                         login_limit=login_limit,
                         proxy=proxy,
-                        folder_names=folder_names,
+                        folder_names=names,
                     )
                 elif mode == "new":
                     source = opts.get("source_file") or opts.get("url_file")
@@ -258,6 +279,17 @@ class Api:
         """Guided-flow entry: what is this file? (export/urllist/log + platforms)."""
         try:
             return ig_download.detect_source(path)
+        except UnicodeDecodeError:
+            return {"ok": False, "error": "This is not a list of links or a file from the collector."}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def source_progress(self, opts: dict):
+        """New, saved and failed posts per collection, for the Download screen."""
+        try:
+            return {"ok": True, "collections": ig_download.source_progress(
+                opts.get("path"), str(_data_dir()), opts.get("log_name"),
+                bool(opts.get("all_logs")))}
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
@@ -431,6 +463,13 @@ class Api:
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
+    def open_link(self, url: str):
+        """Open a web page in the user's own browser."""
+        if not str(url or "").lower().startswith(("https://", "http://")):
+            return {"ok": False, "error": "Not a web address."}
+        import webbrowser
+        return {"ok": bool(webbrowser.open(url))}
+
     def save_pasted_links(self, text: str, name: str = None):
         """Pasted links -> a .txt list in the app folder, then detect it."""
         lines = []
@@ -593,7 +632,7 @@ def main():
     window = webview.create_window(
         "BulkMedia — Batch Media Downloader", url=FRONTEND.as_uri(),
         width=1200, height=800, min_size=(960, 640),
-        background_color="#08080a",
+        background_color="#161617",
         js_api=api,
     )
     _WINDOWS.append(window)

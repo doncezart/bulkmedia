@@ -576,6 +576,53 @@ def known_log_urls(log_dir, include_failed=True):
     return known
 
 
+_COVER_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4", ".webm", ".mov", ".m4v")
+
+
+def _link_progress(urls, log_file):
+    """What a normal run over these links would still do, according to the log."""
+    try:
+        items = {i.get("url"): i for i in load_log(log_file)["items"]
+                 if isinstance(i, dict)}
+    except (LogCorruptedError, OSError):
+        items = {}
+    found = [items.get(u) for u in urls]
+    saved = [i for i in found if i and i.get("status") == "ok"]
+    failed = sum(1 for i in found
+                 if i and i.get("status") != "ok" and _is_settled(i))
+    covers = []
+    for item in sorted(saved, key=lambda i: str(i.get("timestamp") or ""), reverse=True):
+        path = item.get("saved_path") or ""
+        if path.lower().endswith(_COVER_EXTS) and os.path.isfile(path):
+            covers.append(path)
+            if len(covers) == 3:
+                break
+    return {"total": len(urls), "saved": len(saved), "failed": failed,
+            "new": len(urls) - len(saved) - failed, "covers": covers}
+
+
+def source_progress(path, log_dir=".", log_name=None, all_logs=False):
+    """New, saved and failed posts of a source, per collection.
+
+    log_name: the log of a link list or of an export with one collection. Exports
+    with several use the collection ids, like run_download_multi.
+    all_logs: compare with every log instead, like run_download_new.
+    """
+    if all_logs:
+        urls = resolve_source_urls_flat(path)
+        known, saved = known_log_urls(log_dir), known_log_urls(log_dir, include_failed=False)
+        new = sum(1 for u in urls if u not in known)
+        done = sum(1 for u in urls if u in saved)
+        return {"": {"total": len(urls), "saved": done, "new": new,
+                     "failed": len(urls) - new - done, "covers": []}}
+    if not is_collection_export(path):
+        return {"": _link_progress(load_urls(path), default_log_path(log_dir, log_name))}
+    cols = load_collection_export(path)["collections"]
+    return {cid: _link_progress(urls, default_log_path(
+                log_dir, log_name if len(cols) == 1 and log_name else cid))
+            for cid, urls in cols.items()}
+
+
 def _is_settled(item):
     """True when a log entry is a final answer a normal run should not repeat.
 
@@ -1258,13 +1305,13 @@ def _video_format_string(video_quality):
     return (f"bestvideo[height<={height}]+bestaudio/best[height<={height}]/best")
 
 FILENAME_PRESETS = {
-    "{shortcode}":                              "Shortcode only (default)",
-    "{author}_{shortcode}":                     "Author + shortcode",
-    "{date}_{shortcode}":                       "Download date + shortcode",
-    "{index:04d}_{shortcode}":                  "4-digit index + shortcode",
-    "{upload_date}_{shortcode}":                "Upload date + shortcode",
-    "{author}_{upload_date}_{shortcode}":       "Author + upload date + shortcode",
-    "{date}_{index:04d}_{author}_{shortcode}": "Date + index + author + shortcode",
+    "{shortcode}":                              "Post ID",
+    "{author}_{shortcode}":                     "Creator, post ID",
+    "{date}_{shortcode}":                       "Download date, post ID",
+    "{index:04d}_{shortcode}":                  "Number, post ID",
+    "{upload_date}_{shortcode}":                "Post date, post ID",
+    "{author}_{upload_date}_{shortcode}":       "Creator, post date, post ID",
+    "{date}_{index:04d}_{author}_{shortcode}": "Download date, number, creator, post ID",
 }
 
 FILENAME_VARIABLE_DOCS = """
@@ -1295,27 +1342,27 @@ For carousel posts the per-slide index (_01, _02, …) is appended before the ex
 # Machine-readable tag catalogue for the drag-and-drop filename builder in the
 # UI (single source of truth so the engine and the picker never drift apart).
 FILENAME_TAGS = (
-    {"token": "{shortcode}",     "label": "Shortcode",     "group": "Identity",
+    {"token": "{shortcode}",     "label": "Post ID",       "group": "Identity",
      "example": "DYFgyOEuIRN", "hint": "Post shortcode / video id (default)"},
-    {"token": "{media_id}",      "label": "Media id",      "group": "Identity",
+    {"token": "{media_id}",      "label": "Media ID",      "group": "Identity",
      "example": "DYFgyOEuIRN", "hint": "Platform-neutral id (same as shortcode)"},
     {"token": "{platform}",      "label": "Platform",      "group": "Identity",
      "example": "instagram", "hint": "instagram / youtube / tiktok / generic"},
-    {"token": "{author}",        "label": "Author",        "group": "Who",
+    {"token": "{author}",        "label": "Creator",       "group": "Who",
      "example": "natgeo", "hint": "Uploader username"},
-    {"token": "{uploader}",      "label": "Uploader",      "group": "Who",
+    {"token": "{uploader}",      "label": "Full name",     "group": "Who",
      "example": "National Geographic", "hint": "Uploader display name"},
     {"token": "{channel}",       "label": "Channel",       "group": "Who",
      "example": "natgeo", "hint": "Channel / account handle"},
-    {"token": "{upload_date}",   "label": "Upload date",   "group": "When",
+    {"token": "{upload_date}",   "label": "Post date",     "group": "When",
      "example": "20240318", "hint": "Original upload date (YYYYMMDD)"},
-    {"token": "{date}",          "label": "Today",         "group": "When",
+    {"token": "{date}",          "label": "Download date", "group": "When",
      "example": "2026-10-17", "hint": "Download date (YYYY-MM-DD)"},
-    {"token": "{index}",         "label": "Index",         "group": "Order",
+    {"token": "{index}",         "label": "Number",        "group": "Order",
      "example": "7", "hint": "Position in this run (0-based)"},
-    {"token": "{index:03d}",     "label": "Index 03",      "group": "Order",
+    {"token": "{index:03d}",     "label": "Number 007",    "group": "Order",
      "example": "007", "hint": "Zero-padded index (width 3)"},
-    {"token": "{index:04d}",     "label": "Index 04",      "group": "Order",
+    {"token": "{index:04d}",     "label": "Number 0007",   "group": "Order",
      "example": "0007", "hint": "Zero-padded index (width 4)"},
     {"token": "{title}",         "label": "Title",         "group": "Content",
      "example": "Sunset", "hint": "Post title / caption snippet"},
@@ -3598,11 +3645,12 @@ def _run_url_list(
     # Posts that loaded without login: what "is it me or the post?" is tested on.
     known_good = {}
     for it in log["items"]:
-        if it.get("status") == "ok" and it.get("url") and not it.get("used_cookies"):
+        if (it.get("status") == "ok" and it.get("url") and not it.get("used_cookies")
+                and not it.get("found_on_disk")):
             known_good[it.get("platform") or detect_platform(it["url"])] = it["url"]
     gate = LoginGate(known_good)
     last_ok = next((it.get("url") for it in reversed(log["items"])
-                    if it.get("status") == "ok"
+                    if it.get("status") == "ok" and not it.get("found_on_disk")
                     and (cookies_mode == COOKIES_MODE_ALWAYS
                          or not it.get("used_cookies"))), None)
     aborted = False
@@ -3656,6 +3704,13 @@ def _run_url_list(
             skipped_disk += 1
             print(f"[{i + 1 + skipped_auto}/{total}] {url}")
             print(f"  -> {shortcode} already on disk, skipping")
+            # Remember it, or it would count as new in every later run.
+            saved = find_saved_files(output_dir, shortcode)
+            upsert_log_entry(log, {**_result_base(url, media_id, platform),
+                                   "status": "ok", "collection": collection,
+                                   "saved_path": saved[0] if saved else None,
+                                   "found_on_disk": True})
+            dirty += 1
             if progress_cb:
                 progress_cb({"type": "skipped_disk", "url": url, "shortcode": shortcode,
                              "media_id": media_id, "platform": platform,
@@ -3793,6 +3848,8 @@ def _run_url_list(
                          "platform": result.get("platform", platform),
                          "status": status,
                          "media_type": result.get("media_type"),
+                         "saved_path": result.get("saved_path"),
+                         "duration": result.get("duration"),
                          "creators": [c.get("username") for c in (result.get("creators") or [])
                                       if c.get("username")],
                          "author": result.get("author") or result.get("username") or "?",

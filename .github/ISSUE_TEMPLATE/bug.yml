@@ -7,7 +7,7 @@ body:
       value: |
         **Never attach a `cookies.txt`.** It is your login. Please also remove account names and private links.
 
-        If many downloads fail, first update yt-dlp and try again: **Settings → Engine → Update yt-dlp** in the Windows app, `pip install -U -r requirements.txt` with Python.
+        If many downloads fail, first update yt-dlp and try again: **Settings → Updates and tools → Check for update** in the Windows app, `pip install -U -r requirements.txt` with Python.
   - type: dropdown
     id: part
     attributes:
@@ -25,13 +25,13 @@ body:
     id: log
     attributes:
       label: Error text
-      description: From the Activity log, the terminal or the userscript's log box
+      description: From **Show log** on the Download screen, the terminal or the userscript's log box
       render: text
   - type: input
     id: versions
     attributes:
       label: Versions
-      description: "Windows/macOS/Linux, Python, yt-dlp (Settings → Engine), userscript version and browser"
+      description: "Settings → Updates and tools → Copy info for a bug report. For the userscript: its version and your browser"
     validations:
       required: true
   - type: dropdown
