@@ -6,8 +6,8 @@
 <meta name="color-scheme" content="dark">
 <title>BulkMedia</title>
 <link rel="icon" type="image/svg+xml" href="icon.svg">
-<link rel="stylesheet" href="tokens.css?v=6">
-<link rel="stylesheet" href="app.css?v=6">
+<link rel="stylesheet" href="tokens.css?v=7">
+<link rel="stylesheet" href="app.css?v=7">
 <!-- Bump ?v= on these assets after edits: WebView2 caches aggressively. -->
 </head>
 <body>
@@ -55,7 +55,7 @@
       <ol>
         <li><div><b>Add the collector to your browser</b><p>It reads your saved collections on instagram.com. You need the Tampermonkey extension first.</p>
           <div class="btns"><button class="btn" id="btn-collector">Get the collector</button><button class="btn" id="btn-tamper">Get Tampermonkey</button></div></div></li>
-        <li><div><b>Scan and download the file</b><p>Open your Saved page on Instagram, press Start Scan, then Download JSON.</p></div></li>
+        <li><div><b>Scan and download the file</b><p>Open your Saved page on Instagram, press Start Scan, then Download JSON. Turn on Include previews first if you want to see the pictures here before you download.</p></div></li>
         <li><div><b>Drop the file here</b><p>You choose collections, folder and format before anything is downloaded.</p></div></li>
       </ol>
       <div class="aside-note"><b>Your login is optional</b><p class="note">Public posts work without it. You only need it for private or age-restricted posts.</p>
@@ -71,10 +71,18 @@
         <div class="listbar">
           <label class="check"><input type="checkbox" id="coll-all"><i></i><span id="coll-sum"></span></label>
           <span class="grow"></span>
+          <span class="note" data-prev-note></span>
           <button class="link hidden" id="btn-resolve" title="Looks the names up on Instagram with your login">Get collection names</button>
           <input type="search" class="field hidden" id="coll-search" placeholder="Find a collection" autocomplete="off" aria-label="Find a collection">
         </div>
         <div class="rows" id="coll-list"></div>
+      </div>
+      <div class="col hidden" id="peek-box">
+        <div class="peekbar"><button class="btn" id="btn-peek-back">Back</button><h3 id="peek-name"></h3>
+          <div class="seg"><button data-peek="new">New</button><button data-peek="all">All</button></div></div>
+        <div class="listbar"><label class="check"><input type="checkbox" id="peek-all"><i></i><span id="peek-sum"></span></label>
+          <span class="grow"></span><span class="note" data-prev-note></span></div>
+        <div class="rows" id="peek-rows"><div class="grid" id="peek" role="group" aria-label="Posts"></div></div>
       </div>
       <div class="one hidden" id="single-box">
         <label class="lbl" for="f-target">Folder for these posts</label>
@@ -93,7 +101,7 @@
           <span class="pick" data-for="video"><select data-sel="vq" aria-label="Highest quality"></select></span><span class="pick" data-for="audio"><select data-sel="aq" aria-label="MP3 quality"></select></span></div></div>
         <div><div class="lbl">Use my login<button class="link" data-settings="login">Login settings</button></div><div class="seg" data-seg="mode" aria-label="Use my login"></div><p class="note two" id="why-login"></p></div>
         <div><div class="lbl">Speed<button class="link hidden" id="proxy-on" data-settings="speed">Proxy is on</button></div><div class="seg" data-seg="pace" aria-label="Speed"></div><p class="note two" id="why-pace"></p></div>
-        <div><label class="lbl" for="p-names">File names</label><span class="pick"><select id="p-names" data-sel="tmpl"></select></span><p class="note mono" data-tmpl-sample></p></div>
+        <div><div class="lbl">File names<button class="link" id="btn-names" data-act="names">Change</button></div><div class="build" id="p-build" data-build></div></div>
         <label class="check hidden" id="retry-box"><input type="checkbox" id="f-retry"><i></i><span id="retry-txt"></span></label>
       </div>
       <div class="foot"><button class="btn go big" id="btn-start"></button><p class="note" id="start-note"></p></div>
@@ -149,6 +157,6 @@
 </main>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

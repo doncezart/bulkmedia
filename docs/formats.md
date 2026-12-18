@@ -19,7 +19,8 @@ Written by the userscript, read by the app. See [example_export.json](../example
   "collection_names": { "17800000000000001": "Japan 2026" },
   "collection_meta": {
     "17800000000000001": { "name": "Japan 2026", "platform": "instagram", "source_kind": "saved" }
-  }
+  },
+  "previews": { "EXAMPLE0001": "https://scontent.cdninstagram.com/…" }
 }
 ```
 
@@ -27,6 +28,10 @@ Written by the userscript, read by the app. See [example_export.json](../example
   folder names.
 - Files from older userscript versions, which have ids only, still load.
 - A post that is in two collections is downloaded into both folders.
+- `previews` is only there when *Include previews* was on: one small picture per post,
+  by shortcode. The links expire after a few days. The app only follows `https` links to
+  Instagram's picture servers and keeps the pictures in `app-data/previews`
+  (**Settings → Saving → Saved previews** clears them).
 
 ## Logs
 

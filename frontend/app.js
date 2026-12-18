@@ -20,6 +20,7 @@ function shortPath(p) {
 }
 const folderSafe = (s) => String(s || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').slice(0, 80);
 const cap = (s) => ({ youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram', generic: 'Other' }[s] || s);
+const mb = (bytes) => (bytes / 1048576).toFixed(1);
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 function throttle(fn, ms) { let t = 0; return () => { if (!t) t = setTimeout(() => { t = 0; fn(); }, ms); }; }
 function fmtDur(s) {
@@ -77,7 +78,7 @@ const DEFAULTS = {
 };
 const S = { ...DEFAULTS, ...stored('bm.settings', {}) };
 const OPT = {
-  kind: [['video', 'Video'], ['audio', 'Audio'], ['thumb', 'Cover']],
+  kind: [['video', 'Media'], ['audio', 'Audio'], ['thumb', 'Cover']],
   vq: [['best', 'Best'], ['1080p', '1080p'], ['720p', '720p'], ['480p', '480p']],
   aq: [['192', '192 kbps'], ['256', '256 kbps'], ['320', '320 kbps']],
   container: [['mp4', 'MP4'], ['mkv', 'MKV'], ['webm', 'WebM']],
@@ -113,10 +114,11 @@ const SECTIONS = [
     ['Folder', 'Where your downloads go. Each collection gets its own folder inside.<br><span class="mono" data-out-full></span>',
       '<div class="field-row"><input class="field" data-in="out" spellcheck="false" aria-label="Folder"><button class="btn" data-browse="output">Change</button></div>'],
     ['Name collection folders by', 'Changing this does not download anything twice.', seg('folders'), 'folders'],
-    ['File names', '<span class="mono" data-tmpl-sample></span>', pick('tmpl'), 'tmpl'],
+    ['File names', 'Click parts to add them, or type your own text. Drag them to change the order.', '<div class="build open" data-build></div>', 'tmpl', true],
+    ['Saved previews', 'Small pictures from collector files, so you can look before you download. <span id="prev-info"></span>', act('clearprev', 'Clear')],
   ]],
   ['format', 'Format', [
-    ['Save posts as', 'Audio saves MP3 files. Cover saves only the preview picture.', seg('kind'), 'kind'],
+    ['Save posts as', 'Media saves videos and photos. Audio saves MP3 files. Cover saves only the preview picture.', seg('kind'), 'kind'],
     ['Highest video quality', 'Lower quality saves disk space.', pick('vq'), 'vq'],
     ['Video file type', 'MP4 plays everywhere.', seg('container'), 'container'],
     ['MP3 quality', 'For posts saved as audio.', seg('aq'), 'aq'],
@@ -155,11 +157,6 @@ $('set-secs').innerHTML = SECTIONS.map(([id, name, rows]) => `<section class="se
   <div class="set ${wide ? 'wide' : ''}" data-find="${esc(text(`${name} ${title} ${why}`).toLowerCase() + (key && OPT[key] ? ' ' + OPT[key].map(o => o[1]).join(' ').toLowerCase() : ''))}">
     <div><b>${title}</b>${why ? `<p>${why}</p>` : ''}${key ? `<span class="chg hidden" data-chg="${key}">Changed<button class="link" data-reset="${key}">Use the default</button></span>` : ''}</div>
     ${wide ? ctl : `<div class="ctl">${ctl}</div>`}</div>`).join('')}</section>`).join('');
-// the file name builder sits under its row
-document.querySelector('#sec-saving .set:last-child').insertAdjacentHTML('afterend',
-  `<div class="build hidden" id="build"><b>Your pattern</b><div class="tmpl" id="tmpl" aria-label="File name pattern"></div>
-   <p class="note">Click to add a part. Drag parts to reorder them.</p><div id="tmpl-palette"></div><p class="note warn hidden" id="tmpl-warn">The post ID is added at the end, so two posts never get the same name.</p></div>`);
-$('build').previousElementSibling.style.borderBottom = '0';
 
 // the controls are built once; draw() only changes what is selected
 $$('[data-seg]').forEach(box => { box.innerHTML = OPT[box.dataset.seg].map(([v, l]) => `<button data-set="${box.dataset.seg}" data-v="${v}">${l}</button>`).join(''); });
@@ -188,7 +185,7 @@ const needsFile = () => !S.cookies && S.mode !== 'never';
 function draw() {
   $$('[data-set]').forEach(b => { const on = S[b.dataset.set] === b.dataset.v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $$('[data-sw]').forEach(b => b.setAttribute('aria-checked', !!S[b.dataset.sw]));
-  $$('[data-sel]').forEach(s => { s.value = s.dataset.sel === 'tmpl' && !PRESETS.some(p => p[0] === S.tmpl) ? '*' : S[s.dataset.sel]; });
+  $$('[data-sel]').forEach(s => { s.value = S[s.dataset.sel]; });
   $$('[data-in]').forEach(i => { if (i !== document.activeElement) i.value = i.dataset.in === 'out' ? shortPath(outAbs || S.out) : S[i.dataset.in]; });
   $$('[data-chg]').forEach(c => hide(c, S[c.dataset.chg] === DEFAULTS[c.dataset.chg]));
   $$('[data-for]').forEach(e => hide(e, e.dataset.for !== S.kind));
@@ -239,6 +236,8 @@ const ACTIONS = {
   coauth: clearCoauthors,
   restart: async () => { const r = await api().restart(); if (r && !r.ok) toast(r.error, true); },
   bug: copyBugInfo,
+  clearprev: clearPreviews,
+  names: () => openBuilder(!$('p-build').classList.contains('open')),
   uselogin: () => start({ ...lastOpts, cookies_mode: 'always' }), // this run only, after the user asked for it
 };
 document.addEventListener('click', (e) => {
@@ -248,7 +247,7 @@ document.addEventListener('click', (e) => {
   if (d.set) setting(d.set, d.v);
   else if (d.sw) setting(d.sw, !S[d.sw]);
   else if (d.off) setting(d.off, false);
-  else if (d.reset) { if (d.reset === 'tmpl') { building = false; setTmpl(parseTmpl(DEFAULTS.tmpl)); } else setting(d.reset, DEFAULTS[d.reset]); }
+  else if (d.reset) { setting(d.reset, DEFAULTS[d.reset]); if (d.reset === 'tmpl') renderTmpl(); }
   else if (d.browse) pickOutput();
   else if (d.act) ACTIONS[d.act]();
   else if (d.view) show(d.view);
@@ -256,16 +255,18 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   const d = e.target.dataset;
-  if (d.sel === 'tmpl') {
-    if (e.target.value !== '*') { building = false; setTmpl(parseTmpl(e.target.value)); return; }
-    building = true; show('settings', 'saving'); renderTmpl(); draw();
-  } else if (d.sel) setting(d.sel, e.target.value);
+  if (d.sel) setting(d.sel, e.target.value);
   else if (d.in) setting(d.in, e.target.value.trim() || DEFAULTS[d.in]);
 });
 // the folder is shown short, and in full while you edit it
 document.addEventListener('focusin', (e) => { if (e.target.dataset.in === 'out') { e.target.value = outAbs || S.out; e.target.select(); } });
 document.addEventListener('focusout', (e) => { if (e.target.dataset.in) setTimeout(draw); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset && e.target.dataset.in) e.target.blur(); });
+
+/* The outline that shows where you are is for people who move with Tab. Without
+ * this, any key press leaves it behind on the next thing you click. */
+document.addEventListener('keydown', (e) => { if (e.key === 'Tab') document.documentElement.classList.add('tabbing'); }, true);
+document.addEventListener('pointerdown', () => document.documentElement.classList.remove('tabbing'), true);
 
 /* ═════════════ screens and shortcuts ═════════════ */
 let view = 'download';
@@ -278,6 +279,7 @@ function show(name, section) {
   if (name === 'library') renderLib();
   if (name === 'settings') {
     $('set-sub').textContent = running ? 'A download is running. Changes are used from the next one.' : 'Changes are saved right away';
+    loadPreviewInfo();
     if (section) { $('set-q').value = ''; findSetting(); jumpTo(section); }
     else markSection();
   }
@@ -299,12 +301,11 @@ function findSetting() {
   $$('.set').forEach(r => hide(r, !words.every(w => r.dataset.find.includes(w))));
   $$('.sec').forEach(s => hide(s, !$$('.set:not(.hidden)', s).length));
   hide('set-none', $$('.sec:not(.hidden)').length);
-  hide('build', !showBuild() || $('build').previousElementSibling.classList.contains('hidden'));
 }
 
 document.addEventListener('keydown', (e) => {
-  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type !== 'checkbox';
-  if (e.key === 'Escape') { if (!typing) closeInfo(); return; }
+  const typing = /^(INPUT|TEXTAREA|SELECT|OPTION)$/.test(e.target.tagName) && e.target.type !== 'checkbox';
+  if (e.key === 'Escape') { if (!typing) { if (view === 'download' && peek) closePeek(); else closeInfo(); } return; }
   if (e.ctrlKey || e.metaKey) {
     const to = { 1: 'download', 2: 'library', ',': 'settings' }[e.key];
     if (to) { e.preventDefault(); show(to); }
@@ -471,10 +472,11 @@ function rejectSource(msg) {
 
 function acceptSource(info, { name, target, path, profile }) {
   if (running) { toast('A download is running. Stop it before opening another file.', true); return; }
+  closePeek();
   src = info; srcPath = path; srcName = name; profileUrl = profile || null; progress = null; run = null; editing = null;
   colls = info.kind !== 'export' ? [] : (info.collections || []).map(c => ({
     id: String(c.id), name: c.name && c.name !== String(c.id) ? c.name : knownNames[c.id] || '', custom: '',
-    count: c.count || 0, platform: c.platform || '', on: true,
+    count: c.count || 0, platform: c.platform || '', on: true, urls: c.urls,
   }));
   rememberNames();
   $('f-retry').checked = false;
@@ -495,10 +497,11 @@ function acceptSource(info, { name, target, path, profile }) {
     $('preview-links').innerHTML = sample.map(u => `<div>${esc(u)}</div>`).join('') + (more > 0 ? `<div>and ${nf(more)} more</div>` : '');
   }
   show('download');
-  renderCollections(); draw(); drawTools(); loadProgress();
+  renderCollections(); draw(); drawTools(); loadProgress(); loadPreviews();
 }
 function resetSource() {
   if (running) return;
+  closePeek();
   src = null; srcPath = null; profileUrl = null; colls = []; progress = null; run = null;
   $('paste-text').value = '';
   showPaste(false); drawTools();
@@ -508,10 +511,19 @@ function resetSource() {
 /* what is new, saved and failed, from the logs */
 let progressAsk = 0;
 async function loadProgress() {
-  if (!src || src.kind === 'profile' || !hasBridge()) return;
+  if (!src || src.kind === 'profile') return;
+  if (!hasBridge()) { // the page on its own: nothing is saved yet
+    if (!colls.length) return;
+    progress = Object.fromEntries(colls.map(c => {
+      const fresh = c.urls.filter(u => !leftIn(c.id).has(u));
+      return [c.id, { new: fresh.length, saved: 0, failed: 0, left_out: c.count - fresh.length, covers: [], next: fresh.slice(0, 3).map(codeOf) }];
+    }));
+    renderCollections(); drawStart();
+    return;
+  }
   const ask = ++progressAsk;
   try {
-    const r = await api().source_progress({ path: srcPath, log_name: singleFolder(), all_logs: src.kind === 'log' });
+    const r = await api().source_progress({ path: srcPath, log_name: singleFolder(), all_logs: src.kind === 'log', leave_out: leaveOut() });
     if (ask !== progressAsk || !src) return;
     progress = r.ok ? r.collections : null;
   } catch (e) { progress = null; }
@@ -533,10 +545,10 @@ function sniffFile(f) {
           const list = (Array.isArray(urls) ? urls : []).map(u => (typeof u === 'string' ? u : u && u.url)).filter(Boolean);
           all.push(...list);
           const pc = countPlats(list);
-          return { id, count: list.length, name: names[id] || (meta[id] || {}).name || '', platform: Object.keys(pc).sort((a, b) => pc[b] - pc[a])[0] || '' };
+          return { id, urls: list, count: list.length, name: names[id] || (meta[id] || {}).name || '', platform: Object.keys(pc).sort((a, b) => pc[b] - pc[a])[0] || '' };
         }).sort((a, b) => b.count - a.count);
         if (!all.length) return rejectSource('Every collection in this file is empty.');
-        return acceptSource({ ok: true, kind: 'export', exportedAt: d.exportedAt, actual_total: all.length, platforms: countPlats(all), collections: cs }, at);
+        return acceptSource({ ok: true, kind: 'export', exportedAt: d.exportedAt, actual_total: all.length, platforms: countPlats(all), collections: cs, previews: Object.keys(d.previews || {}).length, _previews: d.previews }, at);
       }
       if (Array.isArray(d.items)) {
         if (!d.items.length) return rejectSource('This log is empty.');
@@ -579,17 +591,18 @@ function renderCollections() {
   if (!colls.length || editing) return;
   const q = $('coll-search').value.trim().toLowerCase();
   const rows = colls.filter(c => !q || collName(c).toLowerCase().includes(q) || c.id.includes(q));
-  const bare = !colls.some(c => (stateOf(c) || { covers: [] }).covers.length);
+  const pics = new Map(colls.map(c => [c, rowPics(c)]));
+  const bare = ![...pics.values()].some(list => list.length);
   $('coll-list').classList.toggle('bare', bare);
   $('coll-list').innerHTML = rows.map(c => {
     const p = stateOf(c);
     const facts = [c.platform && c.platform !== 'instagram' ? cap(c.platform) : '',
-      p ? (p.saved ? `${nf(p.saved)} already saved` : 'Nothing saved yet') : plural(c.count, 'post'), p && p.failed ? `${nf(p.failed)} failed` : ''];
+      p ? (p.saved ? `${nf(p.saved)} already saved` : 'Nothing saved yet') : plural(c.count, 'post'), p && p.failed ? `${nf(p.failed)} failed` : '', p && p.left_out ? `${nf(p.left_out)} left out` : ''];
     const n = p ? p.new : c.count;
-    const covers = bare ? '' : `<span class="covers">${[0, 1, 2].map(k => cover(p && p.covers[k], '<span></span>')).join('')}</span>`;
+    const covers = bare ? '' : `<span class="covers">${[0, 1, 2].map(k => pics.get(c)[k] || '<span></span>').join('')}</span>`;
     return `<div class="row ${c.on ? '' : 'off'}" data-id="${esc(c.id)}">
       <label class="check"><input type="checkbox" ${c.on ? 'checked' : ''}><i></i>${covers}<span class="nm"><b title="${esc(collName(c))}">${esc(collName(c))}</b><small>${esc(facts.filter(Boolean).join(' · '))}</small></span></label>
-      <button class="edit link">Rename</button><span class="n ${n ? '' : 'none'}">${n ? (p ? `${nf(n)} new` : nf(n)) : 'Up to date'}</span></div>`;
+      <button class="edit link">Rename</button>${src.previews ? '<button class="look link">Choose posts</button>' : ''}<span class="n ${n ? '' : 'none'}">${n ? (p ? `${nf(n)} new` : nf(n)) : p && p.left_out ? 'None chosen' : 'Up to date'}</span></div>`;
   }).join('') || `<p class="sub">No collection is called “${esc(q)}”.</p>`;
   watchCovers($('coll-list'));
 }
@@ -598,7 +611,11 @@ $('coll-list').addEventListener('change', (e) => {
   if (!c || e.target.type !== 'checkbox') return;
   c.on = e.target.checked; row.classList.toggle('off', !c.on); drawStart();
 });
-$('coll-list').addEventListener('click', (e) => { if (e.target.closest('.edit')) startRename(e.target.closest('.row')); });
+$('coll-list').addEventListener('click', (e) => {
+  const row = e.target.closest('.row');
+  if (e.target.closest('.edit')) startRename(row);
+  else if (e.target.closest('.look') || (src.previews && e.target.closest('.covers'))) { e.preventDefault(); openPeek(colls.find(c => c.id === row.dataset.id)); }
+});
 function startRename(row) {
   const c = colls.find(x => x.id === row.dataset.id);
   editing = c;
@@ -635,6 +652,145 @@ $('btn-resolve').addEventListener('click', async () => {
   b.disabled = false; b.textContent = 'Get collection names';
 });
 
+/* ═════════════ choosing posts by picture ═════════════
+ * A collector file can carry a small picture per post. The app keeps them as
+ * files, because the links only work for a few days. */
+let previews = {};       // {shortcode: file, or link when the page runs on its own}
+let previewsTotal = 0, previewsDone = true, previewsNote = '';
+let peek = null;         // {c, posts: [{url, code, state, file}], show, last}
+const RE_PREVIEW = /^https:\/\/[a-z0-9.-]+\.(cdninstagram\.com|fbcdn\.net)\//i;
+const codeOf = (u) => (String(u).match(/\/(?:p|reel|reels|tv)\/([\w-]+)/) || [])[1] || '';
+const picOf = (code) => (!previews[code] ? '' : hasBridge() ? cover(previews[code]) : `<img data-src="${esc(previews[code])}" alt="">`);
+
+// posts the user unticked, remembered per collection: {id: Set of links}
+const leftOut = Object.fromEntries(Object.entries(stored('bm.leftout', {})).map(([id, urls]) => [id, new Set(urls)]));
+const leftIn = (id) => leftOut[id] || new Set();
+const leaveOut = () => Object.fromEntries(colls.filter(c => leftIn(c.id).size).map(c => [c.id, [...leftIn(c.id)]]));
+const storeLeftOut = debounce(() => store('bm.leftout', Object.fromEntries(Object.entries(leftOut).filter(([, s]) => s.size).map(([id, s]) => [id, [...s]]))), 200);
+
+function rowPics(c) {
+  const p = stateOf(c);
+  return p ? [...p.covers.map(f => cover(f)), ...(p.next || []).map(picOf)].filter(Boolean).slice(0, 3) : [];
+}
+
+async function loadPreviews() {
+  previews = {}; previewsTotal = src.previews || 0; previewsDone = true; previewsNote = '';
+  drawPreviewNote();
+  if (!hasBridge()) {
+    Object.entries(src._previews || {}).forEach(([code, url]) => { if (RE_PREVIEW.test(url)) previews[code] = url; });
+    renderCollections();
+    return;
+  }
+  if (!previewsTotal) { try { await api().stop_previews(); } catch (e) { /* nothing was running */ } return; }
+  const path = srcPath;
+  try {
+    const r = await api().load_previews({ path, log_name: singleFolder(), proxy: S.proxy || null });
+    if (path !== srcPath) return;
+    if (!r.ok) { previewsNote = 'Previews could not be loaded'; drawPreviewNote(); return; }
+    Object.assign(previews, r.ready);
+    previewsTotal = r.total;
+    if (Object.keys(previews).length < r.total) previewsDone = false;
+  } catch (e) { return; }
+  drawPreviewNote(); renderCollections();
+}
+function previewEvent(ev) {
+  if (ev.path !== srcPath) return;
+  if (ev.type === 'previews') {
+    Object.assign(previews, ev.ready);
+    if (peek) Object.keys(ev.ready).forEach(code => $$(`#peek [data-code="${code}"] .ph`).forEach(ph => {
+      const tile = ph.parentNode;
+      ph.outerHTML = picOf(code); watchCovers(tile);
+    }));
+    if (colls.some(c => ((stateOf(c) || {}).next || []).some(code => ev.ready[code]))) renderCollections();
+  } else {
+    previewsDone = true;
+    const none = !Object.keys(previews).length;
+    previewsNote = ev.error || ev.blocked ? 'Some previews could not be loaded'
+      : ev.expired ? `${none ? 'The previews in this file' : plural(ev.expired, 'preview')} ${!none && ev.expired === 1 ? 'has' : 'have'} expired. Scan again to get new ones.` : '';
+  }
+  drawPreviewNote();
+}
+function drawPreviewNote() {
+  const text = previewsDone ? previewsNote : `Getting previews, ${nf(Object.keys(previews).length)} of ${nf(previewsTotal)}`;
+  $$('[data-prev-note]').forEach(e => { e.textContent = text; });
+}
+
+async function openPeek(c) {
+  if (!c) return;
+  let posts;
+  if (hasBridge()) {
+    const r = await api().source_posts({ path: srcPath, collection: c.id, log_name: singleFolder() });
+    if (!r.ok) { toast(r.error, true); return; }
+    posts = r.posts.map(([url, code, state, file]) => ({ url, code, state, file }));
+  } else posts = c.urls.map(url => ({ url, code: codeOf(url), state: 'new' }));
+  peek = { c, posts, show: posts.some(p => p.state === 'new') ? 'new' : 'all', last: -1 };
+  $('peek-name').textContent = collName(c);
+  hide('coll-box', true); hide('peek-box', false);
+  renderPeek();
+  $('peek-rows').scrollTop = 0;
+}
+function closePeek() {
+  if (!peek) return;
+  peek = null;
+  $('peek').innerHTML = '';
+  hide('peek-box', true); hide('coll-box', !colls.length);
+}
+function renderPeek() {
+  const left = leftIn(peek.c.id), tag = { saved: 'Saved', failed: 'Failed' };
+  $$('[data-peek]').forEach(b => { b.classList.toggle('on', b.dataset.peek === peek.show); b.setAttribute('aria-pressed', b.dataset.peek === peek.show); });
+  $('peek').innerHTML = peek.posts.map((p, k) => {
+    if (peek.show === 'new' && p.state !== 'new') return '';
+    const pic = (p.file && cover(p.file)) || picOf(p.code) || `<span class="ph">${ICONS.image}${esc(p.code)}</span>`;
+    return p.state === 'new'
+      ? `<button class="tile peek" role="checkbox" aria-checked="${!left.has(p.url)}" aria-label="${esc(p.code)}" data-k="${k}" data-code="${esc(p.code)}">${pic}<i></i></button>`
+      : `<span class="tile past" data-code="${esc(p.code)}">${pic}<em>${tag[p.state]}</em></span>`;
+  }).join('') || '<p class="sub">Nothing new in this collection.</p>';
+  watchCovers($('peek'));
+  drawPeek();
+}
+function drawPeek() {
+  const fresh = peek.posts.filter(p => p.state === 'new'), left = leftIn(peek.c.id);
+  const on = fresh.filter(p => !left.has(p.url)).length, box = $('peek-all');
+  $('peek-sum').textContent = fresh.length ? `${nf(on)} of ${plural(fresh.length, 'new post')} chosen` : 'Nothing new';
+  box.checked = on > 0 && on === fresh.length;
+  box.indeterminate = on > 0 && on < fresh.length;
+  box.disabled = !fresh.length;
+}
+function choosePosts(posts, on) {
+  const id = peek.c.id, left = leftOut[id] || (leftOut[id] = new Set());
+  posts.forEach(p => { if (p.state === 'new') { if (on) left.delete(p.url); else left.add(p.url); } });
+  storeLeftOut();
+  $$('#peek .peek').forEach(t => t.setAttribute('aria-checked', !left.has(peek.posts[+t.dataset.k].url)));
+  const p = stateOf(peek.c), off = peek.posts.filter(x => x.state === 'new' && left.has(x.url)).length;
+  if (p) { p.new = peek.posts.filter(x => x.state === 'new').length - off; p.left_out = off; }
+  drawPeek(); drawStart(); progressSoon();
+}
+$('btn-peek-back').addEventListener('click', () => { closePeek(); renderCollections(); });
+$('peek-box').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-peek]'), t = e.target.closest('.peek');
+  if (b) { peek.show = b.dataset.peek; peek.last = -1; renderPeek(); }
+  if (!t) return;
+  const k = +t.dataset.k, on = t.getAttribute('aria-checked') !== 'true';
+  // Shift also takes everything between this and the last one
+  const from = e.shiftKey && peek.last >= 0 ? Math.min(k, peek.last) : k, to = e.shiftKey && peek.last >= 0 ? Math.max(k, peek.last) : k;
+  choosePosts(peek.posts.slice(from, to + 1), on);
+  peek.last = k;
+});
+$('peek-all').addEventListener('change', (e) => choosePosts(peek.posts, e.target.checked));
+
+async function loadPreviewInfo() {
+  if (!hasBridge()) return;
+  try { const r = await api().previews_info(); $('prev-info').textContent = r.count ? `Now ${nf(r.count)}, ${mb(r.bytes)} MB.` : 'None saved now.'; } catch (e) { /* only information */ }
+}
+async function clearPreviews() {
+  if (!hasBridge()) return;
+  const r = await api().clear_previews();
+  if (!r.ok) { toast(r.error, true); return; }
+  previews = {}; previewsDone = true; drawPreviewNote(); renderCollections(); loadPreviewInfo();
+  if (peek) renderPeek();
+  toast('Previews cleared. Your downloads are still there.');
+}
+
 /* headline, totals and the Download button */
 const singleFolder = () => {
   if (colls.length > 1) return null;
@@ -644,14 +800,15 @@ const singleFolder = () => {
 function drawStart() {
   if (!src) return;
   const parts = colls.length ? colls : [{ id: '', on: true, count: src.totalLinks || 0 }];
-  const state = (c) => stateOf(c) || { new: c.count, saved: 0, failed: 0 };
+  const state = (c) => stateOf(c) || { new: c.count, saved: 0, failed: 0, left_out: 0 };
   const sum = (list, key) => list.reduce((a, c) => a + state(c)[key], 0);
   const on = parts.filter(c => c.on);
   const fresh = sum(parts, 'new'), failed = sum(on, 'failed'), profile = src.kind === 'profile';
 
   $('head').textContent = profile ? 'Ready to download'
-    : !fresh ? 'Everything is already saved'
-      : `${plural(fresh, 'new post')}${sum(parts, 'saved') ? ' since last time' : ''}`;
+    : !fresh ? (parts.some(c => state(c).left_out) ? 'No new posts chosen' : 'Everything is already saved')
+      : sum(parts, 'left_out') ? `${nf(fresh)} of ${plural(fresh + sum(parts, 'left_out'), 'new post')} chosen`
+        : `${plural(fresh, 'new post')}${sum(parts, 'saved') ? ' since last time' : ''}`;
   const plats = Object.entries(src.platforms || {}).filter(([, n]) => n);
   $('source-meta').textContent = [
     profile ? srcName : `From ${srcName}`,
@@ -721,10 +878,10 @@ function buildOpts() {
     const on = colls.filter(c => c.on), renames = {};
     colls.forEach(c => { if (c.custom || c.name) renames[c.id] = collName(c); });
     return { ...common, mode: 'multi', export_file: srcPath, collections: on.map(c => c.id), plan: Object.fromEntries(on.map(c => [c.id, planOf(c)])),
-      folder_names: S.folders === 'name' ? renames : null };
+      folder_names: S.folders === 'name' ? renames : null, leave_out: leaveOut() };
   }
   const collection = singleFolder();
-  const one = { ...common, collection, plan: { [collection]: planOf(colls[0] || { id: '', count: src.totalLinks || 0 }) } };
+  const one = { ...common, collection, leave_out: colls.length ? [...leftIn(colls[0].id)] : null, plan: { [collection]: planOf(colls[0] || { id: '', count: src.totalLinks || 0 }) } };
   if (src.kind === 'log') return { ...one, mode: 'new', source_file: srcPath, url_file: srcPath };
   return { ...one, mode: 'single', url_file: srcPath || profileUrl };
 }
@@ -754,6 +911,7 @@ async function start(opts, carryOn) {
   lastOpts = opts;
   running = true;
   if (carryOn) { run.opts = opts; send(opts); return; }
+  closePeek(); // its ticks are out of date after the run
   run = { opts, ok: 0, fail: 0, onDisk: 0, processed: 0, t0: 0, rated: 0, rateFrom: 0, stop: false, now: '', paused: false, failed: {}, login: {}, allowLater: false,
     parts: Object.fromEntries(Object.entries(opts.plan).map(([id, n]) => [id, { total: n, done: 0 }])),
     folder: opts.collection && outAbs ? outAbs.replace(/[\\/]$/, '') + sepOf(outAbs) + opts.collection : outAbs };
@@ -861,6 +1019,7 @@ function onEvent(ev) {
   const t = ev.type;
   if (t === 'file_dropped') { if (!running && view !== 'library') detectFile(ev.path); return; }
   if (t && t.startsWith('tool_')) { toolEvent(ev); return; }
+  if (t === 'previews' || t === 'previews_done') { previewEvent(ev); return; }
   if (!run || !running) return;
   switch (t) {
     case 'new_start':
@@ -1072,7 +1231,7 @@ $$('[data-tool]').forEach(b => b.addEventListener('click', async () => {
   catch (e) { b.disabled = false; toolNotes[b.dataset.tool] = { text: String(e), bad: true }; drawTools(); }
 }));
 function toolEvent(ev) {
-  const mb = (n) => (n / 1048576).toFixed(1), name = TOOL_NAMES[ev.tool];
+  const name = TOOL_NAMES[ev.tool];
   const note = (text, bad) => { toolNotes[ev.tool] = { text, bad }; drawTools(); };
   if (ev.type === 'tool_progress') { note(`Downloading: ${mb(ev.done)}${ev.total ? ` of ${mb(ev.total)}` : ''} MB.`); return; }
   if (ev.type === 'tool_extract') { note('Unpacking…'); return; }
@@ -1101,17 +1260,18 @@ let TAGS = [
   { token: '{upload_date}', label: 'Post date', group: 'When' }, { token: '{date}', label: 'Download date', group: 'When' },
   { token: '{index:04d}', label: 'Number', group: 'Order' }, { token: '{title}', label: 'Title', group: 'Content' },
 ];
-let SEPS = ['_', '-', ' ', '.'];
+let SEPS = ['_', '-', ' ', '.', ',', '+', '=', '~', '#', '@', '&', '!', '(', ')', '[', ']'];
 let PRESETS = [['{shortcode}', 'Post ID'], ['{author}_{shortcode}', 'Creator, post ID'], ['{upload_date}_{shortcode}', 'Post date, post ID']];
 const SAMPLE = { shortcode: 'DYFgyOEuIRN', media_id: 'DYFgyOEuIRN', id: 'DYFgyOEuIRN', platform: 'instagram', author: 'some.creator', uploader: 'Some Creator',
   channel: 'some.creator', title: 'Sunset over Kyoto', upload_date: '20260318', date: new Date().toISOString().slice(0, 10), index: '7',
   like_count: '29624', comment_count: '81', view_count: '1200000', duration: '15', resolution: '1080x1920' };
-let toks = [], building = false;
-const parseTmpl = (s) => String(s || '').match(/\{[^}]+\}|[^{]/g) || [];
-const showBuild = () => building || !PRESETS.some(p => p[0] === S.tmpl);
-const hasId = () => /\{(shortcode|media_id|id)\}/.test(S.tmpl);
+let toks = [];
+// tags, typed words, and every other character on its own
+const parseTmpl = (s) => String(s || '').match(/\{[^}]+\}|[\p{L}\p{N}]+(?: [\p{L}\p{N}]+)*|[^{]/gu) || [];
+const hasId = () => !S.tmpl || /\{(shortcode|media_id|id)\}/.test(S.tmpl);
+const NOT_IN_NAMES = /[\\/:*?"<>|{}%\u0000-\u001f]/g;
 function sampleName() {
-  let out = S.tmpl.replace(/\{index:(\d+)d\}/g, (_, w) => SAMPLE.index.padStart(+w, '0'));
+  let out = (S.tmpl || DEFAULTS.tmpl).replace(/\{index:(\d+)d\}/g, (_, w) => SAMPLE.index.padStart(+w, '0'));
   Object.entries(SAMPLE).forEach(([k, v]) => { out = out.split(`{${k}}`).join(v); });
   return out + (hasId() ? '' : '_' + SAMPLE.shortcode) + (S.kind === 'audio' ? '.mp3' : S.kind === 'thumb' ? '.jpg' : '.' + S.container);
 }
@@ -1124,45 +1284,89 @@ async function initTemplates() {
       if (t.presets && Object.keys(t.presets).length) PRESETS = Object.entries(t.presets);
     } catch (e) { /* keep the built-in ones */ }
   }
-  toks = parseTmpl(S.tmpl);
-  $$('[data-sel="tmpl"]').forEach(s => { s.innerHTML = PRESETS.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('') + '<option value="*">My own pattern…</option>'; });
   const groups = TAGS.reduce((g, t) => { (g[t.group] = g[t.group] || []).push(t); return g; }, {});
-  $('tmpl-palette').innerHTML = Object.entries(groups).map(([g, ts]) => `<div class="pal-group"><span>${esc(g)}</span>${ts.map(t => `<button class="pal" data-tok="${esc(t.token)}" title="${esc(t.hint || t.token)}">${esc(t.label)}</button>`).join('')}</div>`).join('')
-    + `<div class="pal-group"><span>Between</span>${SEPS.map(s => `<button class="pal" data-tok="${esc(s)}">${s === ' ' ? 'space' : esc(s)}</button>`).join('')}</div>`;
+  const group = (name, buttons, cls = '') => `<div class="pal-group ${cls}"><span>${esc(name)}</span><div>${buttons.join('')}</div></div>`;
+  const html = Object.entries(groups).map(([g, ts]) => group(g, ts.map(t => `<button class="pal" draggable="true" data-tok="${esc(t.token)}" title="${esc(t.hint || t.token)}">${esc(t.label)}</button>`))).join('')
+    + group('Characters', SEPS.map(s => `<button class="pal char" draggable="true" data-tok="${esc(s)}">${s === ' ' ? 'space' : esc(s)}</button>`))
+    + group('Ready-made', PRESETS.map(([v, l]) => `<button class="pal" data-preset="${esc(v)}">${esc(l)}</button>`), 'ready');
+  $$('[data-build] .palette').forEach(p => { p.innerHTML = html; });
   renderTmpl(); draw();
 }
 function renderTmpl() {
-  $('tmpl').innerHTML = toks.map((t, i) => {
-    const sep = !t.startsWith('{');
-    const label = sep ? (t === ' ' ? '␣' : t) : (TAGS.find(x => x.token === t) || { label: t }).label;
-    return `<span class="tok ${sep ? 'sep' : ''}" draggable="true" data-i="${i}" title="${esc(t)}">${esc(label)}<button data-x="${i}" aria-label="Remove ${esc(label)}">×</button></span>`;
+  toks = parseTmpl(S.tmpl);
+  const html = toks.map((t, i) => {
+    const own = !t.startsWith('{');
+    const label = own ? (t === ' ' ? 'space' : t) : (TAGS.find(x => x.token === t) || { label: t }).label;
+    return `<span class="tok ${own ? 'own' : ''}" draggable="true" data-i="${i}">${esc(label)}<button data-x="${i}" aria-label="Remove ${esc(label)}">×</button></span>`;
   }).join('');
-  hide('tmpl-warn', hasId());
-  findSetting();
+  $$('[data-build]').forEach(b => {
+    b.querySelector('.toks').innerHTML = html;
+    b.querySelector('input').placeholder = toks.length ? 'Type here' : 'Click a part below, or type';
+    hide(b.querySelector('.warn'), hasId());
+    b.querySelector('.bad').textContent = '';
+  });
 }
-function setTmpl(t) { toks = t; setting('tmpl', t.join('') || DEFAULTS.tmpl); toks = parseTmpl(S.tmpl); renderTmpl(); }
-$('tmpl-palette').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-tok]'); if (!b) return;
-  const t = b.dataset.tok, last = toks[toks.length - 1];
-  building = true;
-  setTmpl([...toks, ...(t.startsWith('{') && last && last.startsWith('{') ? ['_'] : []), t]);
-});
-$('tmpl').addEventListener('click', (e) => { const x = e.target.closest('[data-x]'); if (x) { building = true; setTmpl(toks.filter((_, i) => i !== +x.dataset.x)); } });
-(() => { // drag to reorder
-  const box = $('tmpl');
-  let from = -1;
+function setTmpl(t) { setting('tmpl', t.join('').replace(/\.{2,}/g, '.')); renderTmpl(); }
+// two tags next to each other get a _ between them
+const addTok = (t, at = toks.length) => {
+  const n = [...toks], tag = (x) => !!x && x.startsWith('{');
+  n.splice(at, 0, ...(tag(t) && tag(n[at - 1]) ? ['_'] : []), t, ...(tag(t) && tag(n[at]) ? ['_'] : []));
+  setTmpl(n);
+};
+function openBuilder(on) {
+  $('p-build').classList.toggle('open', on);
+  $('btn-names').textContent = on ? 'Done' : 'Change';
+  const panel = $('p-build').closest('.opts');
+  if (on) panel.scrollTop += $('p-build').parentNode.getBoundingClientRect().top - panel.getBoundingClientRect().top - 12;
+}
+
+// drawn twice, in the Download panel and in Settings; both show the same pattern
+$$('[data-build]').forEach((box) => {
+  box.innerHTML = `<div class="tmpl"><span class="toks"></span><input type="text" spellcheck="false" autocomplete="off" aria-label="Type your own text"></div>
+    <p class="note mono" data-tmpl-sample></p><p class="note warn hidden">The post ID is added at the end, so two posts never get the same name.</p><p class="note bad"></p><div class="palette"></div>`;
+  const strip = box.querySelector('.tmpl'), input = box.querySelector('input');
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b && b.dataset.x) setTmpl(toks.filter((_, i) => i !== +b.dataset.x));
+    else if (b && b.dataset.tok) addTok(b.dataset.tok);
+    else if (b && b.dataset.preset) setTmpl([b.dataset.preset]);
+    else if (e.target.closest('.tmpl')) input.focus();
+  });
+  input.addEventListener('focus', () => { if (box.id === 'p-build') openBuilder(true); });
+  const typed = () => {
+    const clean = input.value.replace(NOT_IN_NAMES, ''), refused = clean !== input.value;
+    input.value = '';
+    if (clean) setTmpl([...toks, clean]);
+    if (refused) box.querySelector('.bad').textContent = 'File names cannot contain \\ / : * ? " < > | { } %';
+  };
+  input.addEventListener('input', (e) => { if (!e.isComposing) typed(); });
+  input.addEventListener('compositionend', typed);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') input.blur();
+    if (e.key !== 'Backspace' || !toks.length) return;
+    const last = toks[toks.length - 1], rest = toks.slice(0, -1);
+    setTmpl(last.startsWith('{') ? rest : [...rest, [...last].slice(0, -1).join('')]);
+  });
+
+  let drag = null; // {tok, from}: from is empty for a part that comes from the list below
   const clear = () => $$('.tok', box).forEach(t => t.classList.remove('before', 'after'));
   const after = (t, e) => { const r = t.getBoundingClientRect(); return e.clientX > r.left + r.width / 2; };
-  box.addEventListener('dragstart', (e) => { const t = e.target.closest('.tok'); if (!t) return; from = +t.dataset.i; t.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'tok'); });
-  box.addEventListener('dragend', () => { clear(); $$('.dragging', box).forEach(t => t.classList.remove('dragging')); from = -1; });
-  box.addEventListener('dragover', (e) => { if (from < 0) return; e.preventDefault(); e.stopPropagation(); clear(); const t = e.target.closest('.tok'); if (t) t.classList.add(after(t, e) ? 'after' : 'before'); });
-  box.addEventListener('drop', (e) => {
-    if (from < 0) return; e.preventDefault(); e.stopPropagation();
+  box.addEventListener('dragstart', (e) => {
+    const t = e.target.closest('.tok, .pal[data-tok]'); if (!t) return;
+    drag = t.dataset.tok ? { tok: t.dataset.tok } : { tok: toks[+t.dataset.i], from: +t.dataset.i };
+    t.classList.add('dragging');
+    e.dataTransfer.effectAllowed = 'copyMove'; e.dataTransfer.setData('text/plain', 'tok');
+  });
+  box.addEventListener('dragend', () => { clear(); $$('.dragging', box).forEach(t => t.classList.remove('dragging')); drag = null; });
+  strip.addEventListener('dragover', (e) => { if (!drag) return; e.preventDefault(); e.stopPropagation(); clear(); const t = e.target.closest('.tok'); if (t) t.classList.add(after(t, e) ? 'after' : 'before'); });
+  strip.addEventListener('drop', (e) => {
+    if (!drag) return; e.preventDefault(); e.stopPropagation();
     const t = e.target.closest('.tok');
     let to = t ? +t.dataset.i + (after(t, e) ? 1 : 0) : toks.length;
-    const n = [...toks], [tok] = n.splice(from, 1); if (from < to) to--; n.splice(to, 0, tok); building = true; setTmpl(n);
+    if (drag.from === undefined) { addTok(drag.tok, to); return; }
+    const n = [...toks]; n.splice(drag.from, 1); if (drag.from < to) to--; n.splice(to, 0, drag.tok); setTmpl(n);
   });
-})();
+});
 
 /* ═════════════ library ═════════════ */
 const PAGE = 60;

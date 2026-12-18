@@ -78,6 +78,10 @@ def _emit_threadsafe(ev: dict):
         _EVENTS.append(ev)
 
 
+def _previews_dir():
+    return _data_dir() / "app-data" / "previews"
+
+
 def _folders_used(collections, names=None):
     """{collection: folder} where its earlier posts went, so a retry adds to them."""
     folders = dict(names) if isinstance(names, dict) else {}
@@ -102,6 +106,7 @@ class Api:
         self.stop_event = None
         self.worker = None
         self._out = None  # last resolved output folder
+        self._previews_stop = None
 
     def _in_output(self, target):
         base = os.path.normcase(self._out or "").rstrip("\\/")
@@ -198,6 +203,7 @@ class Api:
                         login_limit=login_limit,
                         proxy=proxy,
                         folder_names=names,
+                        leave_out=opts.get("leave_out") or None,
                     )
                 elif mode == "new":
                     source = opts.get("source_file") or opts.get("url_file")
@@ -246,6 +252,7 @@ class Api:
                         pace=pace,
                         login_limit=login_limit,
                         proxy=proxy,
+                        leave_out=opts.get("leave_out") or None,
                     )
             except Exception as exc:  # surfaced in live log
                 _emit_threadsafe({"type": "error", "message": str(exc)})
@@ -289,8 +296,71 @@ class Api:
         try:
             return {"ok": True, "collections": ig_download.source_progress(
                 opts.get("path"), str(_data_dir()), opts.get("log_name"),
-                bool(opts.get("all_logs")))}
+                bool(opts.get("all_logs")), opts.get("leave_out"))}
         except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    # -- previews ----------------------------------------------------------
+    def source_posts(self, opts: dict):
+        """The posts of one collection, for the picture grid."""
+        try:
+            return {"ok": True, "posts": ig_download.source_posts(
+                opts.get("path"), opts.get("collection"), str(_data_dir()),
+                opts.get("log_name"))}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def load_previews(self, opts: dict):
+        """Previews already kept, and get the rest in the background.
+
+        They arrive as `previews` events, then one `previews_done`.
+        """
+        try:
+            path, proxy = opts.get("path"), (opts.get("proxy") or "").strip() or None
+            wanted = ig_download.needed_previews(path, str(_data_dir()), opts.get("log_name"))
+            folder = str(_previews_dir())
+            have = {code: ig_download.preview_file(folder, code) for code in wanted
+                    if os.path.isfile(ig_download.preview_file(folder, code))}
+            ig_download.normalize_proxy(proxy)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        self.stop_previews()
+        stop = self._previews_stop = threading.Event()
+
+        def _run():
+            def ready(files):
+                if not stop.is_set():
+                    _emit_threadsafe({"type": "previews", "path": path, "ready": files})
+            try:
+                result = ig_download.save_previews(wanted, folder, proxy, ready, stop)
+            except Exception as exc:
+                result = {"error": str(exc)}
+            if not stop.is_set():
+                _emit_threadsafe({"type": "previews_done", "path": path, **result})
+
+        if len(have) < len(wanted):
+            threading.Thread(target=_run, daemon=True).start()
+        return {"ok": True, "ready": have, "total": len(wanted)}
+
+    def stop_previews(self):
+        if self._previews_stop:
+            self._previews_stop.set()
+        return {"ok": True}
+
+    def previews_info(self):
+        files = [f for f in os.scandir(_previews_dir()) if f.is_file()] if _previews_dir().is_dir() else []
+        return {"ok": True, "count": len(files), "bytes": sum(f.stat().st_size for f in files)}
+
+    def clear_previews(self):
+        """Remove the kept previews. Downloads are not touched."""
+        self.stop_previews()
+        folder = _previews_dir()
+        try:
+            for f in list(os.scandir(folder)) if folder.is_dir() else []:
+                if f.is_file() and f.name.endswith((".jpg", ".part")):
+                    os.remove(f.path)
+            return {"ok": True}
+        except OSError as exc:
             return {"ok": False, "error": str(exc)}
 
     def system_status(self):

@@ -30,7 +30,16 @@ def test_filename_tags_catalogue_matches_engine():
         if token in computed:
             continue
         assert token in mapping, f"tag {token} has no yt-dlp mapping"
-    assert ig.FILENAME_SEPARATORS == ("_", "-", " ", ".")
+
+
+def test_offered_characters_survive_in_the_file_name(tmp_path):
+    import yt_dlp
+    info = {"id": "ABC123", "ext": "mp4", "channel": "some.creator", "title": "t"}
+    for char in (*ig.FILENAME_SEPARATORS, "'", "$", "Ț", "🎬"):
+        template = ig.validate_filename_template("{author}" + char + "{shortcode}")
+        with yt_dlp.YoutubeDL({"outtmpl": ig.build_outtmpl(template, str(tmp_path)), "quiet": True}) as ydl:
+            name = os.path.basename(ydl.prepare_filename(info))
+        assert name == f"some.creator{char}ABC123.mp4"
 
 
 def test_build_outtmpl_new_tokens():

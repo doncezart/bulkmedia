@@ -214,7 +214,8 @@ def load_urls(path):
 #     "totalLinks": 8449,
 #     "collections": { "<id>": ["https://.../", ...] },
 #     "collection_names": { "<id>": "Japan trip" },            # v2 display names
-#     "collection_meta": { "<id>": {"name": ..., "platform": ...} }  # v2 sidecar
+#     "collection_meta": { "<id>": {"name": ..., "platform": ...} }, # v2 sidecar
+#     "previews": { "<shortcode>": "https://...jpg" }    # optional, expire in days
 #   }
 # Keys stay stable IDs (never renamed to human names — names collide and hold
 # path-unsafe chars); names are display-only. "uncategorized" holds saves
@@ -300,6 +301,23 @@ def _coerce_collection_meta(value, source):
     return out
 
 
+# An export is a file anyone can make, so its preview links are only followed to
+# Instagram's own picture servers.
+_PREVIEW_HOSTS = (".cdninstagram.com", ".fbcdn.net")
+_PREVIEW_CODE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def preview_url_ok(url):
+    if not isinstance(url, str):
+        return False
+    try:
+        parts = urllib.parse.urlsplit(url)
+        return (parts.scheme == "https" and parts.netloc == parts.hostname
+                and parts.hostname.endswith(_PREVIEW_HOSTS))
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
 def _export_extras(data):
     """Optional v2 sidecars: version/platform/names/meta (defaults for v1)."""
     version = data.get("version") if isinstance(data, dict) else None
@@ -320,8 +338,12 @@ def _export_extras(data):
     for cid, m in meta.items():
         if m.get("name") and cid not in names:
             names[cid] = m["name"]
+    previews = data.get("previews") if isinstance(data, dict) else None
     return {"version": version, "platform": platform,
-            "collection_names": names, "collection_meta": meta}
+            "collection_names": names, "collection_meta": meta,
+            "previews": {str(code): url for code, url in previews.items()
+                         if _PREVIEW_CODE.match(str(code)) and preview_url_ok(url)}
+            if isinstance(previews, dict) else {}}
 
 
 def parse_collection_export(data, source="<export>"):
@@ -468,7 +490,8 @@ def detect_source(path):
                 "platform": export.get("platform", "instagram"),
                 "platforms": platforms, "totalLinks": export.get("totalLinks", actual),
                 "actual_total": actual, "exportedAt": export.get("exportedAt"),
-                "collections": cols, "suggested_mode": suggested}
+                "collections": cols, "suggested_mode": suggested,
+                "previews": len(export["previews"])}
     if str(path).lower().endswith(".json"):
         try:
             with open(path, encoding="utf-8-sig") as f:
@@ -579,17 +602,28 @@ def known_log_urls(log_dir, include_failed=True):
 _COVER_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4", ".webm", ".mov", ".m4v")
 
 
-def _link_progress(urls, log_file):
-    """What a normal run over these links would still do, according to the log."""
+def post_state(item):
+    """'new', 'saved' or 'failed': what a normal run makes of this log entry."""
+    if item and item.get("status") == "ok":
+        return "saved"
+    return "failed" if item and _is_settled(item) else "new"
+
+
+def _link_progress(urls, log_file, leave_out=()):
+    """What a normal run over these links would still do, according to the log.
+
+    leave_out: links the user does not want. They are not new and not failed.
+    """
     try:
         items = {i.get("url"): i for i in load_log(log_file)["items"]
                  if isinstance(i, dict)}
     except (LogCorruptedError, OSError):
         items = {}
-    found = [items.get(u) for u in urls]
-    saved = [i for i in found if i and i.get("status") == "ok"]
-    failed = sum(1 for i in found
-                 if i and i.get("status") != "ok" and _is_settled(i))
+    states = {u: post_state(items.get(u)) for u in urls}
+    saved = [items[u] for u in urls if states[u] == "saved"]
+    left = {u for u in set(leave_out).intersection(urls) if states[u] != "saved"}
+    fresh = [u for u in urls if states[u] == "new" and u not in left]
+    failed = sum(1 for u in urls if states[u] == "failed" and u not in left)
     covers = []
     for item in sorted(saved, key=lambda i: str(i.get("timestamp") or ""), reverse=True):
         path = item.get("saved_path") or ""
@@ -598,16 +632,19 @@ def _link_progress(urls, log_file):
             if len(covers) == 3:
                 break
     return {"total": len(urls), "saved": len(saved), "failed": failed,
-            "new": len(urls) - len(saved) - failed, "covers": covers}
+            "new": len(fresh), "left_out": len(left), "covers": covers,
+            "next": [extract_media_id(u) for u in fresh[:3]]}
 
 
-def source_progress(path, log_dir=".", log_name=None, all_logs=False):
+def source_progress(path, log_dir=".", log_name=None, all_logs=False, leave_out=None):
     """New, saved and failed posts of a source, per collection.
 
     log_name: the log of a link list or of an export with one collection. Exports
     with several use the collection ids, like run_download_multi.
     all_logs: compare with every log instead, like run_download_new.
+    leave_out: {collection id: links the user does not want}.
     """
+    leave_out = leave_out or {}
     if all_logs:
         urls = resolve_source_urls_flat(path)
         known, saved = known_log_urls(log_dir), known_log_urls(log_dir, include_failed=False)
@@ -619,8 +656,114 @@ def source_progress(path, log_dir=".", log_name=None, all_logs=False):
         return {"": _link_progress(load_urls(path), default_log_path(log_dir, log_name))}
     cols = load_collection_export(path)["collections"]
     return {cid: _link_progress(urls, default_log_path(
-                log_dir, log_name if len(cols) == 1 and log_name else cid))
+                log_dir, log_name if len(cols) == 1 and log_name else cid),
+                leave_out.get(cid) or ())
             for cid, urls in cols.items()}
+
+
+def source_posts(path, collection, log_dir=".", log_name=None):
+    """[[link, shortcode, 'new' | 'saved' | 'failed', saved file]] of one collection."""
+    cols = load_collection_export(path)["collections"]
+    log_file = default_log_path(log_dir, log_name if len(cols) == 1 and log_name else collection)
+    try:
+        items = {i.get("url"): i for i in load_log(log_file)["items"] if isinstance(i, dict)}
+    except (LogCorruptedError, OSError):
+        items = {}
+    return [[u, extract_media_id(u), post_state(items.get(u)),
+             (items.get(u) or {}).get("saved_path")] for u in cols[collection]]
+
+
+def needed_previews(path, log_dir=".", log_name=None):
+    """The preview links of an export, without the posts that are already saved."""
+    export = load_collection_export(path)
+    if not export["previews"]:
+        return {}
+    needed = {code for cid in export["collections"]
+              for _, code, state, saved in source_posts(path, cid, log_dir, log_name)
+              if state != "saved" or not (saved and os.path.isfile(saved))}
+    return {code: url for code, url in export["previews"].items() if code in needed}
+
+
+def preview_file(folder, code):
+    return os.path.join(folder, code + ".jpg")
+
+
+def _preview_expired(url):
+    end = re.search(r"[?&]oe=([0-9A-Fa-f]{6,12})(?:&|$)", url)
+    return bool(end) and int(end.group(1), 16) < time.time()
+
+
+_PREVIEW_MAX = 2 * 1024 * 1024
+
+
+def _fetch_preview(url, proxy=None):
+    """The picture behind a preview link, without any login."""
+    from curl_cffi import requests as creq
+    resp = creq.get(url, impersonate="chrome", timeout=20, proxy=proxy,
+                    allow_redirects=False)
+    if resp.status_code != 200:
+        raise ValueError(f"HTTP {resp.status_code}")
+    return resp.content
+
+
+def save_previews(previews, folder, proxy=None, on_ready=None, stop_event=None):
+    """Keep the pictures of an export before their links expire.
+
+    Returns {"saved", "expired", "failed", "blocked"}. blocked: several in a row
+    did not load, so the rest was not tried. on_ready({code: file}) is called as
+    they arrive, from this thread.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    os.makedirs(folder, exist_ok=True)
+    proxy = normalize_proxy(proxy)
+    result = {"saved": 0, "expired": 0, "failed": 0, "blocked": False}
+    todo = []
+    for code, url in previews.items():
+        if not _PREVIEW_CODE.match(code) or not preview_url_ok(url):
+            continue
+        if os.path.isfile(preview_file(folder, code)):
+            continue
+        if _preview_expired(url):
+            result["expired"] += 1
+        else:
+            todo.append((code, url))
+
+    def fetch(job):
+        code, url = job
+        if stop_event is not None and stop_event.is_set():
+            return code, None
+        try:
+            data = _fetch_preview(url, proxy)
+            if len(data) > _PREVIEW_MAX or not data.startswith((b"\xff\xd8\xff", b"RIFF", b"\x89PNG")):
+                return code, None
+            target = preview_file(folder, code)
+            part = target + ".part"
+            with open(part, "wb") as f:
+                f.write(data)
+            os.replace(part, target)
+            return code, target
+        except Exception:
+            return code, None
+
+    in_a_row = 0
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for at in range(0, len(todo), 16):
+            if stop_event is not None and stop_event.is_set():
+                break
+            ready = {}
+            for code, target in pool.map(fetch, todo[at:at + 16]):
+                in_a_row = 0 if target else in_a_row + 1
+                if target:
+                    ready[code] = target
+                else:
+                    result["failed"] += 1
+            result["saved"] += len(ready)
+            if ready and on_ready:
+                on_ready(ready)
+            if in_a_row >= 16:
+                result["blocked"] = True
+                break
+    return result
 
 
 def _is_settled(item):
@@ -1378,8 +1521,9 @@ FILENAME_TAGS = (
      "example": "1080x1920", "hint": "Pixel size"},
 )
 
-# Separator chips offered next to the tags in the filename builder.
-FILENAME_SEPARATORS = ("_", "-", " ", ".")
+# Characters offered next to the tags in the filename builder. All of them are
+# allowed in file names on Windows, macOS and Linux.
+FILENAME_SEPARATORS = ("_", "-", " ", ".", ",", "+", "=", "~", "#", "@", "&", "!", "(", ")", "[", "]")
 
 
 def build_outtmpl(template: str, output_dir: str, file_index: int = 0,
@@ -3957,6 +4101,7 @@ def run_download(
     pace=None,
     login_limit=LOGIN_LIMIT_DEFAULT,
     proxy=None,
+    leave_out=None,
 ):
     """
     Download URLs from url_file into <output_base>/<collection>/ (Single mode).
@@ -4001,6 +4146,9 @@ def run_download(
         urls = _list_profile(profile_url, cookies, cookies_mode, max_profile_items)
     else:
         urls = _resolve_single_source(url_file, collection)
+    if leave_out:
+        unwanted = set(leave_out)
+        urls = [u for u in urls if u not in unwanted]
     if not urls:
         raise ValueError(f"No URLs found in {url_file or profile_url}")
 
@@ -4046,12 +4194,16 @@ def run_download_multi(
     folder_names=None,
     login_limit=LOGIN_LIMIT_DEFAULT,
     proxy=None,
+    leave_out=None,
 ):
     """Download a whole collection export, one folder + log per collection.
 
     folder_names: True to name media folders after the collection names in the
     export, or a {id: name} map (e.g. renames from the UI). Logs stay keyed by
     id so New-posts and resume logic never change.
+
+    leave_out: {collection id: links to skip}. They are not logged, so they can
+    still be downloaded later.
 
     export_path is an export .json file or an already-parsed export dict.
     collections selects a subset of collection IDs (default: all, in export
@@ -4079,6 +4231,11 @@ def run_download_multi(
                 f"Unknown collection(s) {unknown}; available: {sorted(all_ids)}")
     else:
         only = all_ids
+    if leave_out:
+        unwanted = {(cid, u) for cid, urls in leave_out.items() for u in urls}
+        export = {**export, "collections": {
+            cid: [u for u in urls if (cid, u) not in unwanted]
+            for cid, urls in export["collections"].items()}}
     # Fail fast on bad output names before hours of downloading.
     for cid in only:
         validate_collection(cid)

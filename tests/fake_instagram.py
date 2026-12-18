@@ -11,6 +11,8 @@ Change the fake account while the page is open:
     /test?fail=2        answer the next 2 feed requests with HTTP 429
     /test?names=0       switch the folder-name endpoint off (1 = on)
     /test?slow=1        delay every feed page by this many seconds
+
+Posts carry preview links that look real but lead nowhere; every tenth has expired.
 """
 
 import json
@@ -40,7 +42,17 @@ def add_posts(count):
         folders = [] if n % 3 == 0 else [ids[n % 2]]
         state["posts"].insert(0, {"media": {
             "pk": str(n), "code": f"CODE{n:05d}", "media_type": 2 if n % 2 else 1,
-            "saved_collection_ids": folders}})
+            "saved_collection_ids": folders, **pictures(n)}})
+
+
+def pictures(n):
+    end = int(time.time()) + (-60 if n % 10 == 0 else 4 * 86400)
+    sizes = {"image_versions2": {"candidates": [
+        {"width": w, "height": w * 5 // 4,
+         "url": f"https://scontent.cdninstagram.com/v/{w}/CODE{n:05d}.jpg?oe={end:X}"}
+        for w in (1080, 640, 320, 240)]}}
+    # posts with several slides only have pictures on the slides
+    return {"carousel_media": [sizes, sizes]} if n % 7 == 0 else sizes
 
 
 class Handler(BaseHTTPRequestHandler):

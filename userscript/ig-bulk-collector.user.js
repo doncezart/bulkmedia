@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IG Bulk Collector
 // @namespace    https://github.com/doncezart/IGbulkCollector
-// @version      2.10.0
+// @version      2.11.0
 // @description  Load and collect Instagram post URLs (API-first with scroll fallback)
 // @author       doncezart
 // @license      MIT
@@ -94,6 +94,13 @@
   let lastCallS = 0, rateLimited = 0;
   // Export toggle: 'total' = everything collected, 'new' = Scan New results only.
   let exportTarget = 'total';
+  // Previews (off by default): keep the link of a small picture per post, so
+  // BulkMedia can show the posts before anything is downloaded. The links come
+  // with the saved feed, so this costs no extra requests. They expire after a
+  // few days.
+  const PREVIEWS_KEY = '__igbdl_previews__';
+  let previews = false;
+  try { previews = localStorage.getItem(PREVIEWS_KEY) === '1'; } catch {}
   const apiPageKey = (n) => `p:${String(n).padStart(4, '0')}`;
   const api = {
     buffer: [], head: [], cursor: undefined, done: false,
@@ -114,6 +121,7 @@
   const collected  = new Set();
   const newSet     = new Set(); // "differences": new since baseline (latest new-scan)
   const collMap    = {};        // collection id -> Set(urls); 'uncategorized' for folder-less saves
+  const thumbs     = new Map(); // shortcode -> preview link
   const collNames  = {};        // collection id -> human name (learned from URL slugs, persisted)
   let intervalId       = null;
   let wiggle           = false;
@@ -257,18 +265,45 @@
   }
   // Slim card: the 4 fields we actually use, instead of the full media object
   // (image lists, user blobs, …). ~10-50x smaller = fast cache load.
-  // {k: media id, c: shortcode, r: 1=reel, s: [collection ids]}
+  // {k: media id, c: shortcode, r: 1=reel, s: [collection ids], t: preview link}
   function slimOf(it) {
     if (!it) return null;
     if (typeof it.k === 'string' || typeof it.c === 'string') return it; // already slim
     const m = (it.media || it.media_or_ad || it) || {};
     const ids = m.saved_collection_ids;
+    const t = previews ? previewOf(m) : '';
     return {
       k: String(m.pk || m.id || it.pk || it.id || ''),
       c: m.code || it.code || '',
       r: (m.product_type === 'clips' || m.media_type === 2) ? 1 : 0,
       s: Array.isArray(ids) ? ids.map(String) : [],
+      ...(t ? { t } : {}),
     };
+  }
+  // The smallest picture that still looks sharp in a grid. Posts with several
+  // slides keep theirs on the first slide.
+  function previewOf(m) {
+    const first = Array.isArray(m.carousel_media) ? m.carousel_media[0] : null;
+    const sizes = [m, first].map((x) => ((x || {}).image_versions2 || {}).candidates)
+      .find((c) => Array.isArray(c) && c.length);
+    if (!sizes) return '';
+    const usable = sizes.filter((c) => c && typeof c.url === 'string').sort((a, b) => a.width - b.width);
+    return (usable.find((c) => c.width >= 300) || usable[usable.length - 1] || {}).url || '';
+  }
+  // Preview links carry their end date as a hex timestamp.
+  const previewAlive = (url) => {
+    const end = parseInt((url.match(/[?&]oe=([0-9a-f]+)/i) || [])[1], 16);
+    return !end || end * 1000 > Date.now();
+  };
+  // {shortcode: link} for the exported posts. Posts scanned while the option was
+  // off have none.
+  function previewsFor(collections) {
+    const out = {};
+    new Set(Object.values(collections).flat()).forEach((u) => {
+      const code = u.split('/')[4], pic = thumbs.get(code);
+      if (pic && previewAlive(pic)) out[code] = pic;
+    });
+    return out;
   }
   const appId = () => (APP_ID ||= (
     document.documentElement.innerHTML.match(/"APP_ID":"(\d+)"/) || [, '936619743392459']
@@ -899,6 +934,8 @@
       if (name) names[id] = name;
       meta[id] = { ...(name ? { name } : {}), platform: 'instagram', source_kind: id === 'page' ? 'page' : 'saved' };
     });
+    const pics = previews ? previewsFor(collections) : {};
+    const withPics = Object.keys(pics).length;
     const data = {
       app: 'bulkmedia-collector',
       exportedAt: new Date().toISOString(),
@@ -909,6 +946,7 @@
       collections,
       collection_names: names,
       collection_meta: meta,
+      ...(withPics ? { previews: pics } : {}),
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const a = Object.assign(document.createElement('a'), {
@@ -919,7 +957,9 @@
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(a.href);
-    logStep(`Downloaded JSON: ${n} collections, ${count} links${exportTarget === 'new' ? ' (new only)' : ''}.`);
+    logStep(`Downloaded JSON: ${n} collections, ${count} links${exportTarget === 'new' ? ' (new only)' : ''}${previews ? `, ${withPics} with a preview` : ''}.`);
+    const posts = new Set(Object.values(collections).flat()).size;
+    if (previews && withPics < posts) logStep(`${posts - withPics} posts have no preview, or theirs has expired. For all of them: Clear, then Start Scan.`);
   }
 
   function startAuto() {
@@ -1119,12 +1159,14 @@
   }
 
   function clearCollMap() {
+    thumbs.clear();
     Object.keys(collMap).forEach((k) => delete collMap[k]);
     updateCollCount();
   }
 
   // One post can sit in several folders: file its link under each of them.
   function addToCollMap(it, u) {
+    if (it.t && it.c) thumbs.set(it.c, it.t);
     const ids = apiCollIds(it);
     if (!ids.length) {
       (collMap.uncategorized || (collMap.uncategorized = new Set())).add(u);
@@ -1478,6 +1520,13 @@
         <button id="__igbdl_clear__" style="flex:1;background:#2a2a2a;color:#fff;border:none;border-radius:6px;padding:6px 0;cursor:pointer;font:11px ui-monospace,monospace">✕ Clear</button>
       </div>
       <div style="${CSS.desc}">Scan New only scans for posts until it hits one that's already saved, then stops. Start Scan keeps going regardless.</div>
+      <div id="__igbdl_prev_box__" style="margin-top:8px">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-bottom:4px">
+          <input type="checkbox" id="__igbdl_prev__" style="accent-color:#0ea5e9;cursor:pointer;margin:0;flex-shrink:0">
+          <span style="${CSS.label};margin:0">Include previews</span>
+        </label>
+        <div style="${CSS.desc}">See the pictures in BulkMedia before you download. Turn it on before you scan. Previews work for a few days.</div>
+      </div>
 
       <div style="border-top:1px solid #1a1a1a;padding-top:8px;margin-top:2px">
         <div style="${CSS.label}">Stats</div>
@@ -1561,6 +1610,8 @@
   const speedSlider  = panel.querySelector('#__igbdl_speed__');
   const distSlider   = panel.querySelector('#__igbdl_dist__');
   const wiggleChk    = panel.querySelector('#__igbdl_wiggle__');
+  const previewChk   = panel.querySelector('#__igbdl_prev__');
+  const previewBox   = panel.querySelector('#__igbdl_prev_box__');
   const wiggleOptsEl = panel.querySelector('#__igbdl_wiggle_opts__');
   const wStepsSlider = panel.querySelector('#__igbdl_wsteps__');
   const wIntSlider   = panel.querySelector('#__igbdl_wint__');
@@ -1618,6 +1669,7 @@
     settingsEl.style.display = (usable && settingsOpen) ? '' : 'none';
     settingsLink.style.color = usable ? (settingsOpen ? '#b4b4b4' : '#777') : '#444';
     settingsLink.style.cursor = usable ? 'pointer' : 'default';
+    previewBox.style.display = sourceMode === 'api' ? '' : 'none'; // scrolling sees links only
   }
   settingsLink.addEventListener('click', () => {
     if (!settingsUsable()) return;
@@ -1691,6 +1743,14 @@
   distSlider.addEventListener('input', () => {
     SCROLL_DOWN = +distSlider.value / 100;
     distValEl.textContent = distSlider.value + '%';
+  });
+  previewChk.checked = previews;
+  previewChk.addEventListener('change', () => {
+    previews = previewChk.checked;
+    try { localStorage.setItem(PREVIEWS_KEY, previews ? '1' : '0'); } catch {}
+    if (previews && api.buffer.length && !api.buffer.every((it) => it.t)) {
+      logStep('Previews are kept for posts scanned from now on. For all posts: Clear, then Start Scan.');
+    }
   });
   wiggleChk.addEventListener('change', () => {
     wiggle = wiggleChk.checked;
