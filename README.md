@@ -67,7 +67,7 @@ old one.
 ### With Python
 
 For macOS, Linux, the command line, or to run the source. Needs
-[Python 3.10 or newer](https://www.python.org/downloads/).
+[Python 3.11 or newer](https://www.python.org/downloads/).
 
 ```sh
 git clone https://github.com/doncezart/bulkmedia.git
